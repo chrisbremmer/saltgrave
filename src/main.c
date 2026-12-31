@@ -52,7 +52,7 @@ static bool show_perf;
 // frame except the render call, which also waits for the display.
 static float frame_ms, cpu_ms;
 // Where the frame goes: rules, building the scene, the render call, sound, and
-// the end-of-frame wait for the display.
+// waiting on the display (for a free framebuffer and at the end of the frame).
 enum { PT_SIM, PT_DRAW, PT_RENDER, PT_SOUND, PT_END, PT_COUNT };
 static float part_ms[PT_COUNT];
 static uint64_t render_ticks;
@@ -393,7 +393,7 @@ static void update(float dt)
 static void draw_perf(void)
 {
   gfx_rect(SAFE_X - 2, 28, SAFE_X + 170, 72, RGBA32(0, 0, 0, 150));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f draw %.1f rdr %.1f snd %.1f end %.1f",
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f draw %.1f rdr %.1f snd %.1f wait %.1f",
            (double)part_ms[PT_SIM], (double)part_ms[PT_DRAW], (double)part_ms[PT_RENDER],
            (double)part_ms[PT_SOUND], (double)part_ms[PT_END]);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 30, "%.1f fps  %.1f ms  cpu %.1f",
@@ -403,6 +403,8 @@ static void draw_perf(void)
            world_enemies_alive(&world), STATE_NAME[state]);
 }
 
+static uint64_t begin_ticks;   // waiting for a free framebuffer, inside the render call
+
 // Hand the collected frame to the renderer, timing the call.
 static void render(bool blank)
 {
@@ -410,6 +412,7 @@ static void render(bool blank)
   if (blank) gfx_render_blank(RGBA32(4, 3, 7, 255));
   else gfx_render_world(levelmesh_draw);
   render_ticks = get_ticks() - t0;
+  begin_ticks = gfx_fb_wait_ticks();
 }
 
 static void draw(void)
@@ -469,7 +472,7 @@ static void perf_frame(void)
   if (TICKS_TO_US(now - perf_since) < PERF_LOG_SECONDS * 1000000ull) return;
   int room = level_room_at(&world.level, world.player.pos, 0.0f);
   debugf("PERF fps=%.1f frame_ms_avg=%.2f frame_ms_max=%.2f tris=%d draws=%d enemies=%d heap_used_kb=%d "
-         "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f draw_ms=%.2f render_ms=%.2f sound_ms=%.2f end_ms=%.2f\n",
+         "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f draw_ms=%.2f render_ms=%.2f sound_ms=%.2f wait_ms=%.2f\n",
          (double)display_get_fps(), (double)(perf_sum / perf_frames), (double)perf_max, gfx_tri_count(),
          gfx_draw_count(), world_enemies_alive(&world), heap_used_kb(), room, STATE_NAME[state],
          (double)(perf_cpu_sum / perf_frames), (double)(part_sum[PT_SIM] / perf_frames),
@@ -545,9 +548,9 @@ int main(void)
     cpu_ms = TICKS_TO_US(now - frame_start - render_ticks) / 1000.0f;
     part_ms[PT_SIM] = TICKS_TO_US(t_b - t_a) / 1000.0f;
     part_ms[PT_DRAW] = TICKS_TO_US(t_c - t_b - render_ticks) / 1000.0f;
-    part_ms[PT_RENDER] = TICKS_TO_US(render_ticks) / 1000.0f;
+    part_ms[PT_RENDER] = TICKS_TO_US(render_ticks - begin_ticks) / 1000.0f;
     part_ms[PT_SOUND] = TICKS_TO_US(t_d - t_c) / 1000.0f;
-    part_ms[PT_END] = TICKS_TO_US(now - t_d) / 1000.0f;
+    part_ms[PT_END] = TICKS_TO_US(now - t_d + begin_ticks) / 1000.0f;
     frame_start = now;
 #if AUTOPLAY
     perf_frame();

@@ -68,7 +68,8 @@ void gfx_end(void);
 void gfx_end_capture(const char *name);
 #endif
 
-int gfx_draw_count(void);     // meshes submitted last frame
+int gfx_draw_count(void);
+uint64_t gfx_fb_wait_ticks(void);   // time the last frame waited for a free framebuffer     // meshes submitted last frame
 int gfx_tri_count(void);      // triangles submitted last frame (before culling)
 void gfx_add_tris(int n);
 

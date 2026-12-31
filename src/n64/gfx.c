@@ -144,6 +144,7 @@ void gfx_init(void)
   load_font(FONT_TITLE, "rom:/font_title.font64");
 }
 
+static uint64_t fb_wait_ticks;     // time the last frame spent waiting for a framebuffer
 static surface_t *cur_fb;         // the framebuffer being drawn this frame
 
 // ---- Frame collection ---------------------------------------------------------
@@ -277,7 +278,9 @@ void gfx_render_world(void (*draw_level)(void))
   t3d_vec3_norm(&key_dir);
   t3d_vec3_norm(&rim_dir);
 
-  cur_fb = display_get();
+  uint64_t wait_t0 = get_ticks();
+  cur_fb = display_get();                    // blocks until a framebuffer is free
+  fb_wait_ticks = get_ticks() - wait_t0;
   rdpq_attach(cur_fb, display_get_zbuf());
   t3d_frame_start();
   t3d_viewport_attach(&viewport);
@@ -351,7 +354,9 @@ void gfx_render_world(void (*draw_level)(void))
 
 void gfx_render_blank(color_t color)
 {
-  cur_fb = display_get();
+  uint64_t wait_t0 = get_ticks();
+  cur_fb = display_get();                    // blocks until a framebuffer is free
+  fb_wait_ticks = get_ticks() - wait_t0;
   rdpq_attach(cur_fb, display_get_zbuf());
   rdpq_clear(color);
   stat_draws = 0;
@@ -394,6 +399,7 @@ void gfx_end_capture(const char *name)
 #endif
 
 int gfx_draw_count(void) { return stat_draws; }
+uint64_t gfx_fb_wait_ticks(void) { return fb_wait_ticks; }
 int gfx_tri_count(void) { return stat_tris; }
 void gfx_add_tris(int n) { cur_tris += n; }
 
