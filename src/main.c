@@ -432,7 +432,7 @@ static void draw(void)
     scene_draw(&world, anim_time);
     fx_draw_world();
     render(false);
-    fx_draw_2d();
+    if (state == GS_PLAY) fx_draw_2d();   // floating numbers belong to play, not to menus
     if (state == GS_PLAY) hud_draw(&world);
     else if (state == GS_INVENTORY) ui_inventory_draw(&world);
     else if (state == GS_DEAD) ui_death_draw(&world, state_frames);

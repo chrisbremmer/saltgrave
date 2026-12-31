@@ -599,13 +599,31 @@ FONT_5X7 = [
 
 def glyph_bitmap(code):
     """Return the glyph as rows of 0/1, trimmed to its inked columns."""
+    if chr(code) in DESCENDERS:
+        art = DESCENDERS[chr(code)]
+        used = [i for i in range(5) if any(r[i] == '#' for r in art)]
+        used = list(range(used[0], used[-1] + 1))
+        return [[1 if r[i] == '#' else 0 for i in used] for r in art]
     cols = FONT_5X7[(code - 32) * 5:(code - 32) * 5 + 5]
     if chr(code).isdigit():
         used = list(range(5))            # digits stay fixed-width so numbers align
     else:
         used = [i for i in range(5) if cols[i]]
         used = list(range(used[0], used[-1] + 1)) if used else []
-    return [[(cols[i] >> y) & 1 for i in used] for y in range(7)]
+    rows = [[(cols[i] >> y) & 1 for i in used] for y in range(7)]
+    rows += [[0] * len(used) for _ in range(DESCENT)]
+    return rows
+
+
+# Letters that hang below the line. Without these a "g" reads as a "9".
+DESCENT = 2
+DESCENDERS = {
+    'g': [".....", ".....", ".####", "#...#", "#...#", "#...#", ".####", "....#", ".###."],
+    'j': ["...#.", ".....", "..##.", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+    'p': [".....", ".....", "####.", "#...#", "#...#", "#...#", "####.", "#....", "#...."],
+    'q': [".....", ".....", ".####", "#...#", "#...#", "#...#", ".####", "....#", "....#"],
+    'y': [".....", ".....", "#...#", "#...#", "#...#", "#...#", ".####", "....#", ".###."],
+}
 
 
 def scale2x(bm):
@@ -635,7 +653,8 @@ def write_font(out_dir, name, scale, codes, gradient=False):
         for _ in range({1: 0, 2: 1, 4: 2}[scale]):
             bm = scale2x(bm)
         glyphs[code] = bm
-    gh = 7 * scale
+    cap_h = 7 * scale                    # baseline stays where it was
+    gh = (7 + DESCENT) * scale
     cell_h = gh + 2
     atlas_w = 128 if scale == 1 else 256
     x, y, placed = 1, 1, {}
@@ -665,7 +684,7 @@ def write_font(out_dir, name, scale, codes, gradient=False):
                 if ink:
                     v = 255
                     if gradient:                 # lighter at the top, like chiselled metal
-                        v = int(255 - 95 * (iy / (gh - 1)))
+                        v = int(255 - 95 * min(1.0, iy / (cap_h - 1)))
                     put(gx + xx, gy + yy, v, v, v, 255)
                     continue
                 near = False
@@ -678,8 +697,8 @@ def write_font(out_dir, name, scale, codes, gradient=False):
                     put(gx + xx, gy + yy, 10, 8, 12, 255)
     write_png(os.path.join(out_dir, name + '.png'), atlas_w, atlas_h, px, 4)
     gap = max(1, scale // 2 + (0 if scale == 1 else 0))
-    lines = ['info face="%s" size=%d' % (name, gh),
-             'common lineHeight=%d base=%d scaleW=%d scaleH=%d pages=1' % (cell_h + scale, gh + 1, atlas_w, atlas_h),
+    lines = ['info face="%s" size=%d' % (name, cap_h),
+             'common lineHeight=%d base=%d scaleW=%d scaleH=%d pages=1' % (cap_h + 2 + scale, cap_h + 1, atlas_w, atlas_h),
              'page id=0 file="%s.png"' % name,
              'chars count=%d' % len(codes)]
     for code in codes:

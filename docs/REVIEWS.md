@@ -5,6 +5,18 @@ marked with what was done about it.
 
 ## Review 1 (2026-12-31, frame set `baseline`)
 
+Addressed after the statuses below were written (same day, frame sets `pass2` to `pass4`):
+
+- Art 6, hero readability: brighter cape with an ember hem, wider pauldrons, larger eyes. Partly done; no rim light yet.
+- Art 9, water: dark middle, pale shallows, long ripples. Partly done; no foam band or stone lip.
+- Art 12, menus: letters with descenders, no floating numbers behind the inventory. Frames and icons open.
+- Playtest: enemy ranges brought inside the view, the Prior rises nearer the door, one more wave per room,
+  Prior at 4200 HP, higher husk and spit damage, smaller heals, 35% damage per depth, split lance at 72%,
+  bot reacts once per threat, simulator gear matched to drops. Off-screen arrows, husk knockback and
+  drop rates are open.
+- Hardware 2, 5, 6, 7, 8 (timers, level-build hitch, light count, culling, HUD mode resets) are open.
+  A 4 MB run completed in the emulator.
+
 ### Art critic
 
 Does not meet the art bible, and is well short of it: the lit room corners (01, 03, 05, 09) are a good base, but most play frames have stair-stepped unfiltered surfaces, a dim muddy floor and flat single-colour tints and effects. The three changes that would most alter the owner's first impression are rank 1 (filtering, anti-aliasing and dither filter), rank 2 (lighting, so rooms stop reading as mud or black) and rank 3 (replace solid white and red character blobs with short, light tints).

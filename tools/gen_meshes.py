@@ -84,8 +84,8 @@ def build_player():
     torso.loft([((0, 0.47, 0), (0.150, 0.130), gold),                          # gorget
                 ((0, 0.56, 0), (0.120, 0.110), steel_dk)], n=8, cap1=False)
     for sx in (-1, 1):                                                         # pauldrons
-        torso.dome((sx * 0.335, 0.385, 0.0), (0.175, 0.150, 0.180), steel_hi, steel_dk, n=6, steps=2)
-        torso.dome((sx * 0.345, 0.375, 0.0), (0.195, 0.045, 0.200), gold, gold, n=6, steps=1)
+        torso.dome((sx * 0.350, 0.385, 0.0), (0.200, 0.165, 0.195), steel_hi, steel, n=6, steps=2)
+        torso.dome((sx * 0.362, 0.375, 0.0), (0.222, 0.050, 0.216), gold, gold, n=6, steps=1)
 
     hips = Mesh('cloth')
     hips.loft([((0, -0.05, 0), (0.215, 0.165), leather_dk),                    # belt
@@ -102,12 +102,12 @@ def build_player():
     head.loft([((0, -0.04, -0.01), (0.215, 0.185), cloth_dk),                  # cowl over the shoulders
                ((0, 0.02, 0.0), (0.150, 0.140), cloth),
                ((0, 0.08, 0.0), (0.185, 0.185), front(cloth, void)),
-               ((0, 0.19, 0.005), (0.210, 0.220), front(cloth_hi, void)),
+               ((0, 0.19, 0.005), (0.215, 0.225), front(rgb('e8603a'), void)),
                ((0, 0.29, -0.010), (0.185, 0.205), front(cloth_hi, mix(void, cloth, 0.5))),
                ((0, 0.36, -0.045), (0.110, 0.130), cloth),
                ((0, 0.42, -0.110), (0.0, 0.0), cloth_dk)], n=8, cap1=False)
     for sx in (-1, 1):                                                         # coals for eyes
-        head.box((sx * 0.062 - 0.026, 0.155, 0.196), (sx * 0.062 + 0.026, 0.190, 0.214), coal, skip='z')
+        head.box((sx * 0.066 - 0.034, 0.150, 0.196), (sx * 0.066 + 0.034, 0.198, 0.216), coal, skip='z')
 
     def arm():
         m = Mesh('cloth')
@@ -164,8 +164,12 @@ def build_player():
         for i in range(cols):
             a, b, c, d = cape_pt(i, j), cape_pt(i + 1, j), cape_pt(i + 1, j + 1), cape_pt(i, j + 1)
             t0, t1 = j / rows, (j + 1) / rows
-            o0, o1 = mix(cloth_hi, cloth_dk, t0 * 0.9), mix(cloth_hi, cloth_dk, t1 * 0.9)
-            n0, n1 = scale_col(o0, 0.45), scale_col(o1, 0.45)
+            ember = rgb('f08a2c')
+            def outer(t):
+                c = mix(cloth_hi, cloth, min(1.0, t * 1.25))
+                return mix(c, ember, max(0.0, (t - 0.8) / 0.2) * 0.85)       # ember trim at the hem
+            o0, o1 = outer(t0), outer(t1)
+            n0, n1 = scale_col(o0, 0.62), scale_col(o1, 0.62)
             cape.poly([b, a, d, c], o0, cols=[o0, o0, o1, o1])                 # outer face (-Z)
             cape.poly([a, b, c, d], n0, cols=[n0, n0, n1, n1])                 # lining
 

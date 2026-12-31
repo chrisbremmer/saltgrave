@@ -43,7 +43,7 @@ assets in the repository.
 
 ## Run
 
-With [ares](https://ares-emu.net) installed:
+With [ares](https://ares-emu.net) installed (bind a controller once in its settings; see `docs/TOOLCHAIN.md`):
 
 ```bash
 scripts/run-ares.sh
@@ -75,6 +75,28 @@ are tested on the host:
 ```bash
 make -f tests/Makefile
 ```
+
+## Screenshots of the whole game
+
+```bash
+scripts/shots.sh mylabel
+```
+
+builds a ROM that plays one fixed run and writes about fifty frames (every
+room, the menus, the fights, the boss) to `shots/mylabel/`. Because the run is
+the same every time, `scripts/shots.sh --compare before after` pairs two sets
+picture by picture. It is how visual changes are checked.
+
+## Documents
+
+| File | Contents |
+| --- | --- |
+| `docs/STATUS.md` | What works, test results, measurements, known issues |
+| `docs/ART_BIBLE.md` | The visual standard the game is held to |
+| `docs/REVIEWS.md` | Findings from the art, hardware and playtest reviewers |
+| `docs/TOOLCHAIN.md` | Pinned versions and how the build is reproduced |
+| `docs/MISTER.md` | Deployment and acceptance checklist for the MiSTer |
+| `docs/ROADMAP.md` | From this slice to a complete game |
 
 ## Layout
 

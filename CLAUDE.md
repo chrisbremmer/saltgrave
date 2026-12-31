@@ -20,7 +20,7 @@ in the ares emulator.
 | `./build.sh AUTOPLAY=1` | Build a ROM that plays itself and logs `PERF` lines |
 | `make -f tests/Makefile` | Host tests for the game rules (must stay at 0 failed) |
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
-| `scripts/shots.sh LABEL` | Build, run and decode a fixed 41-frame tour into `shots/LABEL/` (3 minutes) |
+| `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
@@ -48,7 +48,7 @@ Two writers must never work in the same one of these areas at once.
 
 ## Reviewers
 
-Three read-only agents live in `.claude/agents/`. Use them at checkpoints, not
+Three read-only agents live in `.claude/agents/`. Record what they find in `docs/REVIEWS.md`. Use them at checkpoints, not
 continuously, and never more than three agents at once without asking the user.
 
 - `art-critic`: judges a `shots/` set against the art bible. Run after an art pass.
@@ -62,6 +62,11 @@ continuously, and never more than three agents at once without asking the user.
 - The SDK is the Reality Dev Kit (`n64brew/realitydevkit`, branch `preview`),
   the continuation of libdragon. The include is still `<libdragon.h>`.
 - Tiny3D front faces are counter-clockwise seen from outside.
+- `t3d_frame_start()` already turns on bilinear filtering, anti-aliasing and
+  dithering. Blocky textures mean too many texels per pixel, not a missing
+  filter: keep stone at `PX 16` or below in `levelmesh.c`.
+- Fog together with anti-aliasing forces the slower two-cycle pipeline. The
+  level is drawn without fog for that reason; only characters use it.
 - Call `t3d_matrix_push_pos(1)` once, then `t3d_matrix_set(mat, true)` per object.
 - One `t3d_vert_load` takes at most 70 vertices.
 - Text needs `rdpq_set_mode_standard()` first; `gfx_text` does this itself.
