@@ -8,3 +8,4 @@ __pycache__/
 /emu/settings.bml
 /emu/screenshots/
 /emu/ares.pid
+/.claude/
