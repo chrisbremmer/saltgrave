@@ -586,6 +586,8 @@ static void draw_enemy(const World *w, const Enemy *e)
   rig_draw(rig, parts, &root, ps, tint);
 
   if (e->state != ES_SPAWN) shadow(e->pos, enemy_radius(e) * 1.25f);
+  if (e->type == EN_BOSS && enemy_alive(e))            // his corpse-light spills on the floor
+    gfx_light(v3(e->pos.x, 2.6f * scale, e->pos.z), e->phase ? RGBA32(60, 170, 150, 255) : RGBA32(36, 120, 105, 255), 7.5f);
   if (e->elite && enemy_alive(e)) {
     float r = enemy_radius(e) + 0.45f + fm_sinf(time_s * 4.0f) * 0.06f;
     decal(MESH_RING, e->pos, -time_s, r, r, RGBA32(255, 200, 60, 190));
@@ -600,23 +602,62 @@ static void draw_enemy(const World *w, const Enemy *e)
 
 // ---- Props, pickups, projectiles ---------------------------------------------------
 
-static void draw_torches(const World *w)
+// A soft disc turned to face the camera: the bloom around a flame.
+static void glow(V3 at, float radius, color_t c)
+{
+  Xf m = xf_mul(xf_translate(at.x, at.y, at.z),
+                xf_mul(xf_rot_y(PI * 0.25f), xf_mul(xf_rot_x(0.733f), xf_scale(radius, 1, radius))));
+  gfx_draw(PASS_ALPHA, MESH_DISC_SOFT, &m, c);
+}
+
+static void draw_torches(void)
 {
   int n = levelmesh_torch_count();
   for (int i = 0; i < n; i++) {
     const Torch *t = levelmesh_torch(i);
-    if (!t->has_sconce) continue;
+    if (!t->has_sconce && !t->brazier) continue;
     if (!levelmesh_visible(v2(t->pos.x, t->pos.z), 2.5f)) continue;
-    Xf base = xf_mul(xf_translate(t->pos.x, t->pos.y, t->pos.z), xf_rot_y(t->yaw));
-    Xf sconce = xf_mul(base, xf_translate(0, 0, -0.28f));
-    gfx_draw(PASS_LIT, MESH_SCONCE, &sconce, NO_TINT);
     float flick = 1.0f + 0.14f * fm_sinf(time_s * 17.0f + i * 1.7f) + 0.08f * fm_sinf(time_s * 31.0f + i);
-    Xf flame = xf_mul(base, xf_scale(1.1f, 1.15f * flick, 1.1f));
-    color_t tint = NO_TINT;
-    if (t->g > t->r) tint = RGBA32(60, 255, 210, 190);      // the Prior's corpse-light
-    gfx_draw(PASS_GLOW, MESH_FLAME, &flame, tint);
+    bool corpse_light = t->g > t->r;                      // the Prior's fires burn teal
+    color_t tint = corpse_light ? RGBA32(60, 255, 210, 190) : NO_TINT;
+    color_t halo = corpse_light ? RGBA32(70, 255, 215, 60) : RGBA32(255, 150, 50, 66);
+    halo.a = (uint8_t)(halo.a * flick);
+    if (t->has_sconce) {
+      Xf base = xf_mul(xf_translate(t->pos.x, t->pos.y, t->pos.z), xf_rot_y(t->yaw));
+      Xf sconce = xf_mul(base, xf_translate(0, 0, -0.28f));
+      gfx_draw(PASS_LIT, MESH_SCONCE, &sconce, NO_TINT);
+      Xf flame = xf_mul(base, xf_scale(1.0f, 1.0f * flick, 1.0f));
+      gfx_draw(PASS_GLOW, MESH_FLAME, &flame, tint);
+      glow(v3(t->pos.x, t->pos.y + 0.22f, t->pos.z), 0.95f * flick, halo);
+    } else {
+      Xf fire = xf_mul(xf_translate(t->pos.x, 1.36f, t->pos.z),
+                       xf_mul(xf_rot_y(time_s * 0.7f + i), xf_scale(2.5f, 2.0f * flick, 2.5f)));
+      gfx_draw(PASS_GLOW, MESH_FLAME, &fire, tint);
+      Xf lick = xf_mul(xf_translate(t->pos.x + 0.12f, 1.36f, t->pos.z - 0.08f),
+                       xf_mul(xf_rot_y(-time_s * 1.1f), xf_scale(1.5f, 2.6f / flick, 1.5f)));
+      gfx_draw(PASS_GLOW, MESH_FLAME, &lick, tint);
+      glow(v3(t->pos.x, 1.95f, t->pos.z), 1.7f * flick, halo);
+    }
   }
-  (void)w;
+}
+
+// Furniture placed by the level builder; it carries the light of where it stands.
+static void draw_props(void)
+{
+  int n = levelmesh_prop_count();
+  for (int i = 0; i < n; i++) {
+    const LevelProp *p = levelmesh_prop(i);
+    if (!levelmesh_visible(v2(p->pos.x, p->pos.z), 2.5f)) continue;
+    Xf m = xf_mul(xf_translate(p->pos.x, p->pos.y, p->pos.z),
+                  xf_mul(xf_rot_y(p->yaw), xf_scale(p->scale, p->scale, p->scale)));
+    gfx_draw(PASS_LIT, p->mesh, &m, RGBA32(0, 0, 0, p->shade));
+    if (p->mesh == MESH_CANDLES) {
+      float flick = 1.0f + 0.2f * fm_sinf(time_s * 19.0f + i * 2.3f);
+      Xf f = xf_mul(m, xf_scale(1.0f, 1.0f, 1.0f));
+      gfx_draw(PASS_GLOW, MESH_CANDLE_FLAMES, &f, NO_TINT);
+      glow(v3(p->pos.x, p->pos.y + 0.5f, p->pos.z), 0.5f * flick, RGBA32(255, 170, 70, 50));
+    }
+  }
 }
 
 static void draw_doors(const World *w)
@@ -801,7 +842,8 @@ void scene_draw(const World *w, float time)
   if (p->state == PS_DEAD) { lr /= 3; lg /= 3; lb /= 3; }
   gfx_light(v3(p->pos.x, 1.6f, p->pos.z), RGBA32(lr, lg, lb, 255), 8.5f);
 
-  draw_torches(w);
+  draw_torches();
+  draw_props();
   draw_doors(w);
   draw_chest(w);
   draw_exit(w);

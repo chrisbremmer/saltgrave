@@ -251,7 +251,7 @@ static void set_fog(bool on)
 {
   if (on) {
     rdpq_mode_fog(RDPQ_FOG_STANDARD);
-    rdpq_set_fog_color(RGBA32(2, 2, 5, 0xFF));
+    rdpq_set_fog_color(RGBA32(5, 8, 12, 0xFF));
     t3d_fog_set_range(FOG_NEAR * WORLD_SCALE, FOG_FAR * WORLD_SCALE);
     t3d_fog_set_enabled(true);
   } else {
@@ -276,7 +276,7 @@ void gfx_render_world(void (*draw_level)(void))
   rdpq_attach(display_get(), display_get_zbuf());
   t3d_frame_start();
   t3d_viewport_attach(&viewport);
-  t3d_screen_clear_color(RGBA32(2, 2, 5, 0xFF));
+  t3d_screen_clear_color(RGBA32(5, 8, 12, 0xFF));
   t3d_screen_clear_depth();
 
   // 1. The level: baked torchlight in the vertex colours, with the hero's

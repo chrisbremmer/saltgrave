@@ -1,15 +1,45 @@
 #include "levelmesh.h"
 
-#define CHUNK 4                          // tiles per chunk side
+#define CHUNK 2                          // tiles per chunk side
 #define CHUNKS_X (MAP_W / CHUNK)
 #define CHUNKS_Z (MAP_H / CHUNK)
-#define WALL_TALL 3.2f
+#define WALL_TALL 3.4f
 #define WALL_LOW 0.7f
-#define PILLAR_H 2.3f
+#define BASE_H 0.5f                      // height of the dressed base course
+#define TORCH_H 2.05f
 #define FOUNDATION 2.5f                  // how far outer wall faces drop into the dark
-#define TEX_PX 64                        // texels per tile
+#define PX 32.0f                         // texels per metre
+#define PILASTER_D 0.2f
+#define DARK 0x05060AFFu
 
-enum { MAT_FLOOR = 0, MAT_WALL, MAT_WATER, MAT_COUNT };
+enum { MAT_FLOOR_A = 0, MAT_FLOOR_B, MAT_WALL_A, MAT_WALL_B, MAT_TRIM, MAT_WATER, MAT_COUNT };
+enum { PIL_COLUMN = 0, PIL_BROKEN, PIL_BRAZIER, PIL_SARCOPHAGUS, PIL_STATUE };
+enum { TH_CORRIDOR = 0, TH_SLUICE, TH_OSSUARY, TH_RELIQUARY, TH_NAVE, TH_CHANCEL };
+
+// What makes each room its own place.
+typedef struct {
+  uint8_t floor, wall;
+  float tint[3];           // colour cast of the stone
+  float torch[3];          // colour of its fires
+  uint8_t pillar[2];       // what stands on its pillar tiles, alternating
+  int16_t banner;          // mesh hung between its torches, or -1
+  uint8_t ledge, clutter;  // meshes for wall tops and wall feet
+} Theme;
+
+static const Theme themes[] = {
+  [TH_CORRIDOR]  = {MAT_FLOOR_A, MAT_WALL_A, {0.80f, 0.80f, 0.80f}, {1.00f, 0.60f, 0.26f},
+                    {PIL_COLUMN, PIL_BROKEN}, -1, MESH_URN, MESH_RUBBLE},
+  [TH_SLUICE]    = {MAT_FLOOR_A, MAT_WALL_A, {0.74f, 0.86f, 0.78f}, {1.00f, 0.60f, 0.26f},
+                    {PIL_COLUMN, PIL_BROKEN}, -1, MESH_URN, MESH_RUBBLE},
+  [TH_OSSUARY]   = {MAT_FLOOR_A, MAT_WALL_B, {0.92f, 0.86f, 0.74f}, {1.00f, 0.62f, 0.28f},
+                    {PIL_SARCOPHAGUS, PIL_COLUMN}, -1, MESH_CANDLES, MESH_BONES},
+  [TH_RELIQUARY] = {MAT_FLOOR_B, MAT_WALL_A, {0.98f, 0.86f, 0.62f}, {1.00f, 0.68f, 0.30f},
+                    {PIL_STATUE, PIL_BRAZIER}, MESH_BANNER_A, MESH_CANDLES, MESH_RUBBLE},
+  [TH_NAVE]      = {MAT_FLOOR_A, MAT_WALL_A, {0.68f, 0.80f, 0.94f}, {0.85f, 0.72f, 0.55f},
+                    {PIL_BROKEN, PIL_COLUMN}, -1, MESH_URN, MESH_RUBBLE},
+  [TH_CHANCEL]   = {MAT_FLOOR_B, MAT_WALL_B, {0.80f, 0.72f, 0.96f}, {0.28f, 0.95f, 0.78f},
+                    {PIL_BRAZIER, PIL_STATUE}, MESH_BANNER_B, MESH_CANDLES, MESH_BONES},
+};
 
 typedef struct {
   int16_t pos[3];
@@ -18,24 +48,44 @@ typedef struct {
   int16_t uv[2];
 } BVert;
 
+// A vertical plane to hang quads on: `t` runs along it from its origin.
+// axis 0 faces +X (t runs toward -Z), axis 1 faces +Z (t runs toward +X).
+typedef struct {
+  int axis;
+  float ox, oz;
+} Face;
+
 static sprite_t *tex[MAT_COUNT];
 static rspq_block_t *chunk_block[CHUNKS_Z][CHUNKS_X][MAT_COUNT];
 static uint16_t chunk_tris[CHUNKS_Z][CHUNKS_X][MAT_COUNT];
-static void *vert_allocs[640];
+static void *vert_allocs[2600];
 static int vert_alloc_n;
 static Torch torches[MAX_TORCHES];
 static int torch_n;
+static LevelProp props[MAX_LEVEL_PROPS];
+static int prop_n;
 static int tri_total;
 static V2 focus;
 static uint32_t frame;
+
+static uint8_t theme_map[MAP_H][MAP_W];
+static uint8_t torch_face[MAP_H][MAP_W];   // bit 0: torch on the +X face, bit 1: on the +Z face
 
 // Batch under construction.
 static BVert bv[70];
 static uint8_t bt[3 * 96];
 static int bv_n, bt_n, batch_tris;
+static int cur_mat;
 static const Level *lv;
 
 // ---- Tile queries -------------------------------------------------------------
+
+static uint32_t hash2(int x, int z)
+{
+  uint32_t h = (uint32_t)x * 374761393u + (uint32_t)z * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return h ^ (h >> 16);
+}
 
 static bool is_open(int x, int z)
 {
@@ -57,25 +107,32 @@ float levelmesh_wall_height(const Level *L, int tx, int tz)
   return wall_h(tx, tz);
 }
 
-// ---- Baked lighting -------------------------------------------------------------
-
-static void room_tint(float x, float z, float out[3])
+static const Theme *theme_at(int x, int z)
 {
-  static const float tints[][3] = {
-    {0.74f, 0.82f, 0.76f},   // The Sluice: damp green
-    {0.88f, 0.82f, 0.70f},   // Ossuary Hall: bone
-    {0.94f, 0.80f, 0.56f},   // The Reliquary: old gold
-    {0.68f, 0.78f, 0.90f},   // The Flooded Nave: cold blue
-    {0.80f, 0.68f, 0.90f},   // Prior's Chancel: violet
-  };
-  int r = level_room_at(lv, v2(x, z), -2.4f);
-  const float *t = (r >= 0 && r < 5) ? tints[r] : (const float[3]){0.80f, 0.80f, 0.80f};
-  out[0] = t[0]; out[1] = t[1]; out[2] = t[2];
+  if (x < 0 || z < 0 || x >= MAP_W || z >= MAP_H) return &themes[TH_CORRIDOR];
+  return &themes[theme_map[z][x]];
 }
 
-static uint32_t bake(float x, float y, float z, float nx, float ny, float nz, float gain)
+static void map_themes(void)
 {
-  float c[3] = {0.085f, 0.095f, 0.135f};       // what little light there is with no torch
+  static const uint8_t plain[] = {TH_SLUICE, TH_OSSUARY, TH_NAVE};
+  for (int z = 0; z < MAP_H; z++) {
+    for (int x = 0; x < MAP_W; x++) {
+      int r = level_room_at(lv, level_tile_center(x, z), -2.4f);   // rooms own their walls
+      uint8_t th = TH_CORRIDOR;
+      if (r == lv->boss_room) th = TH_CHANCEL;
+      else if (r == lv->chest_room) th = TH_RELIQUARY;
+      else if (r >= 0) th = plain[(r > lv->chest_room ? r - 1 : r) % 3];
+      theme_map[z][x] = th;
+    }
+  }
+}
+
+// ---- Baked lighting -------------------------------------------------------------
+
+static void light_at(float x, float y, float z, float nx, float ny, float nz, float c[3])
+{
+  c[0] = 0.105f; c[1] = 0.120f; c[2] = 0.165f;     // what little light there is with no torch
   for (int i = 0; i < torch_n; i++) {
     const Torch *t = &torches[i];
     float dx = t->pos.x - x, dy = t->pos.y - y, dz = t->pos.z - z;
@@ -86,17 +143,39 @@ static uint32_t bake(float x, float y, float z, float nx, float ny, float nz, fl
     att *= att;
     float ndl = d > 0.01f ? (dx * nx + dy * ny + dz * nz) / d : 1.0f;
     if (ndl < 0.3f) ndl = 0.3f;
-    float k = att * ndl * 1.25f;
+    float k = att * ndl * 1.35f;
     c[0] += t->r * k; c[1] += t->g * k; c[2] += t->b * k;
   }
-  float tint[3];
-  room_tint(x, z, tint);
+}
+
+static uint32_t bake(float x, float y, float z, float nx, float ny, float nz, float gain)
+{
+  float c[3];
+  light_at(x, y, z, nx, ny, nz, c);
+  const float *tint = theme_at(level_tile_of(x - nx * 0.05f), level_tile_of(z - nz * 0.05f))->tint;
   uint32_t out = 0;
   for (int i = 0; i < 3; i++) {
     float v = c[i] * tint[i] * gain * 255.0f;
     out = (out << 8) | (uint32_t)clampi((int)v, 0, 255);
   }
   return (out << 8) | 0xFF;
+}
+
+// How much a floor point is shadowed by what stands next to it.
+static float floor_ao(float x, float z)
+{
+  float ao = 1.0f;
+  for (int i = 0; i < 4; i++) {
+    int tx = level_tile_of(x + ((i & 1) ? 0.05f : -0.05f));
+    int tz = level_tile_of(z + ((i & 2) ? 0.05f : -0.05f));
+    uint8_t t = level_tile(lv, tx, tz);
+    float k = 1.0f;
+    if (t == T_WALL) k = wall_h(tx, tz) > 2.0f ? 0.42f : 0.62f;
+    else if (t == T_PILLAR) k = 0.50f;
+    else if (t == T_VOID) k = 0.35f;
+    if (k < ao) ao = k;
+  }
+  return ao;
 }
 
 // ---- Batch builder ---------------------------------------------------------------
@@ -149,6 +228,14 @@ static BVert mk(float x, float y, float z, float nx, float ny, float nz, uint32_
 }
 
 // Corners counter-clockwise seen from the visible side.
+static void tri(BVert a, BVert b, BVert c)
+{
+  if (bv_n + 3 > 70 || bt_n + 1 > 96) flush();
+  uint8_t *t = &bt[bt_n * 3];
+  t[0] = (uint8_t)add_vert(&a); t[1] = (uint8_t)add_vert(&b); t[2] = (uint8_t)add_vert(&c);
+  bt_n += 1;
+}
+
 static void quad(BVert a, BVert b, BVert c, BVert d)
 {
   if (bv_n + 4 > 70 || bt_n + 2 > 96) flush();
@@ -161,95 +248,223 @@ static void quad(BVert a, BVert b, BVert c, BVert d)
 
 // ---- Geometry -----------------------------------------------------------------
 
-static void floor_tile(int x, int z, int cx0, int cz0, bool water)
+static V3 face_pos(const Face *f, float t, float y)
 {
-  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE, x1 = x0 + TILE_SIZE, z1 = z0 + TILE_SIZE;
-  float u0 = (x - cx0) * TEX_PX, v0 = (z - cz0) * TEX_PX;
-  float px = water ? 32.0f : TEX_PX;
-  float y = water ? -0.02f : 0.0f;
-  float gain = water ? 1.25f : 1.0f;
-  if (water) { u0 = (x - cx0) * px; v0 = (z - cz0) * px; }
-  quad(mk(x0, y, z1, 0, 1, 0, bake(x0, y, z1, 0, 1, 0, gain), u0, v0 + px),
-       mk(x1, y, z1, 0, 1, 0, bake(x1, y, z1, 0, 1, 0, gain), u0 + px, v0 + px),
-       mk(x1, y, z0, 0, 1, 0, bake(x1, y, z0, 0, 1, 0, gain), u0 + px, v0),
-       mk(x0, y, z0, 0, 1, 0, bake(x0, y, z0, 0, 1, 0, gain), u0, v0));
+  return f->axis == 0 ? v3(f->ox, y, f->oz - t) : v3(f->ox + t, y, f->oz);
+}
+
+// One vertical quad on a face, lit at its four corners. g0/g1 scale the light
+// at the bottom and top edge (g < 0 forces black, for edges lost in the dark).
+static void face_quad(const Face *f, float t0, float t1, float y0, float y1, float g0, float g1, float v_top)
+{
+  float nx = f->axis == 0 ? 1.0f : 0.0f, nz = 1.0f - nx;
+  const float ts[4] = {t0, t1, t1, t0}, ys[4] = {y0, y0, y1, y1};
+  BVert v[4];
+  for (int i = 0; i < 4; i++) {
+    V3 p = face_pos(f, ts[i], ys[i]);
+    float g = i < 2 ? g0 : g1;
+    uint32_t c = g < 0.0f ? 0x000000FFu : bake(p.x, p.y, p.z, nx, 0, nz, g);
+    v[i] = mk(p.x, p.y, p.z, nx, 0, nz, c, ts[i] * PX, (v_top - ys[i]) * PX);
+  }
+  quad(v[0], v[1], v[2], v[3]);
+}
+
+// A horizontal quad (the top of something), lit at its corners.
+static void top_quad(float x0, float z0, float x1, float z1, float y, float gain)
+{
+  const float cx[4] = {x0, x1, x1, x0}, cz[4] = {z1, z1, z0, z0};
+  BVert v[4];
+  for (int i = 0; i < 4; i++) {
+    uint32_t c = gain <= 0.0f ? DARK : bake(cx[i], y, cz[i], 0, 1, 0, gain);
+    v[i] = mk(cx[i], y, cz[i], 0, 1, 0, c, (cx[i] - x0) * PX, (cz[i] - z0) * PX);
+  }
+  quad(v[0], v[1], v[2], v[3]);
 }
 
 // A box's camera-facing sides (+X and +Z) and its top.
-static void block(float x0, float z0, float x1, float z1, float h, float bottom_x, float bottom_z,
-                  bool side_x, bool side_z, float cap_gain, float u_org, float v_org)
+static void box(float x0, float z0, float x1, float z1, float y0, float y1, float gain, float top_gain)
 {
-  const float top_dim = h > 2.0f ? 0.5f : 0.85f;
-  float vt = 0.0f;
-  if (side_x) {
-    float vb = (h - bottom_x) * 0.5f * TEX_PX;
-    float ua = (z1 - v_org) * 0.5f * TEX_PX, ub = (z0 - v_org) * 0.5f * TEX_PX;
-    uint32_t lo_a = bottom_x < 0 ? 0x000000FF : bake(x1, bottom_x, z1, 1, 0, 0, 1.0f);
-    uint32_t lo_b = bottom_x < 0 ? 0x000000FF : bake(x1, bottom_x, z0, 1, 0, 0, 1.0f);
-    quad(mk(x1, bottom_x, z1, 1, 0, 0, lo_a, ua, vb), mk(x1, bottom_x, z0, 1, 0, 0, lo_b, ub, vb),
-         mk(x1, h, z0, 1, 0, 0, bake(x1, h, z0, 1, 0, 0, top_dim), ub, vt),
-         mk(x1, h, z1, 1, 0, 0, bake(x1, h, z1, 1, 0, 0, top_dim), ua, vt));
-  }
-  if (side_z) {
-    float vb = (h - bottom_z) * 0.5f * TEX_PX;
-    float ua = (x0 - u_org) * 0.5f * TEX_PX, ub = (x1 - u_org) * 0.5f * TEX_PX;
-    uint32_t lo_a = bottom_z < 0 ? 0x000000FF : bake(x0, bottom_z, z1, 0, 0, 1, 1.0f);
-    uint32_t lo_b = bottom_z < 0 ? 0x000000FF : bake(x1, bottom_z, z1, 0, 0, 1, 1.0f);
-    quad(mk(x0, bottom_z, z1, 0, 0, 1, lo_a, ua, vb), mk(x1, bottom_z, z1, 0, 0, 1, lo_b, ub, vb),
-         mk(x1, h, z1, 0, 0, 1, bake(x1, h, z1, 0, 0, 1, top_dim), ub, vt),
-         mk(x0, h, z1, 0, 0, 1, bake(x0, h, z1, 0, 0, 1, top_dim), ua, vt));
-  }
-  float ua = (x0 - u_org) * 0.5f * TEX_PX, ub = (x1 - u_org) * 0.5f * TEX_PX;
-  float va = (z0 - v_org) * 0.5f * TEX_PX, vb = (z1 - v_org) * 0.5f * TEX_PX;
-  uint32_t cap[4];
-  const float cx[4] = {x0, x1, x1, x0}, cz[4] = {z1, z1, z0, z0};
-  for (int i = 0; i < 4; i++)
-    cap[i] = cap_gain <= 0.0f ? 0x06060AFF : bake(cx[i], h, cz[i], 0, 1, 0, cap_gain);
-  quad(mk(x0, h, z1, 0, 1, 0, cap[0], ua, vb), mk(x1, h, z1, 0, 1, 0, cap[1], ub, vb),
-       mk(x1, h, z0, 0, 1, 0, cap[2], ub, va), mk(x0, h, z0, 0, 1, 0, cap[3], ua, va));
+  Face fx = {0, x1, z1}, fz = {1, x0, z1};
+  face_quad(&fx, 0, z1 - z0, y0, y1, gain * 0.7f, gain, y1);
+  face_quad(&fz, 0, x1 - x0, y0, y1, gain * 0.7f, gain, y1);
+  top_quad(x0, z0, x1, z1, y1, top_gain);
 }
 
-static void wall_tile(int x, int z, int cx0, int cz0)
+static void floor_tile(int x, int z, bool water)
+{
+  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
+  float y = water ? -0.03f : 0.0f;
+  float gain = water ? 1.3f : 1.0f;
+  float px = water ? 16.0f : PX;
+  uint32_t h = hash2(x, z);
+  bool flip_u = !water && (h & 1), flip_v = !water && (h & 2);
+  BVert g[3][3];
+  for (int j = 0; j < 3; j++) {
+    for (int i = 0; i < 3; i++) {
+      float vx = x0 + i * 1.0f, vz = z0 + j * 1.0f;
+      float u = i * px, v = j * px;
+      if (flip_u) u = 2 * px - u;
+      if (flip_v) v = 2 * px - v;
+      g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, gain * floor_ao(vx, vz)), u, v);
+    }
+  }
+  for (int j = 0; j < 2; j++)
+    for (int i = 0; i < 2; i++)
+      quad(g[j + 1][i], g[j + 1][i + 1], g[j][i + 1], g[j][i]);
+}
+
+// One visible side of a wall tile.
+static void wall_side(const Face *f, float lo, float h, int wall_mat, bool pilaster)
+{
+  bool tall = h > 2.0f;
+  if (cur_mat == wall_mat) {
+    if (lo < 0.0f) {                                     // foundation dropping into the void
+      face_quad(f, 0, 2, lo, 0, -1, 0.5f, h);
+      lo = 0.0f;
+    }
+    for (int i = 0; i < 2; i++) {
+      float t0 = i, t1 = i + 1;
+      if (tall) {
+        face_quad(f, t0, t1, BASE_H, TORCH_H, 0.95f, 1.0f, h);
+        face_quad(f, t0, t1, TORCH_H, h, 1.0f, 0.38f, h);
+      } else if (lo < h) {
+        face_quad(f, t0, t1, lo, h, lo < 0.01f ? 0.6f : 0.85f, 0.95f, h);
+      }
+    }
+  }
+  if (cur_mat == MAT_TRIM && tall) {
+    for (int i = 0; i < 2; i++)                          // base course
+      if (lo < BASE_H) face_quad(f, i, i + 1, lo, BASE_H, lo < 0.01f ? 0.55f : 0.8f, 0.9f, BASE_H);
+    if (pilaster) {
+      // A shallow buttress that carries the torch: its front and the one side we can see.
+      Face front = *f, side;
+      if (f->axis == 0) { front.ox += PILASTER_D; side = (Face){1, f->ox, f->oz - 0.6f}; }
+      else { front.oz += PILASTER_D; side = (Face){0, f->ox + 1.4f, f->oz + PILASTER_D}; }
+      const float rows[4] = {0.0f, BASE_H, TORCH_H, h};
+      const float gains[4] = {0.6f, 1.0f, 1.1f, 0.4f};
+      for (int r = 0; r < 3; r++) {
+        face_quad(&front, 0.6f, 1.4f, rows[r], rows[r + 1], gains[r], gains[r + 1], h);
+        face_quad(&side, 0, PILASTER_D, rows[r], rows[r + 1], gains[r] * 0.8f, gains[r + 1] * 0.8f, h);
+      }
+    }
+  }
+}
+
+static void wall_tile(int x, int z)
 {
   float h = wall_h(x, z);
-  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
+  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE, x1 = x0 + TILE_SIZE, z1 = z0 + TILE_SIZE;
   float hx = wall_h(x + 1, z), hz = wall_h(x, z + 1);
   bool void_x = level_tile(lv, x + 1, z) == T_VOID, void_z = level_tile(lv, x, z + 1) == T_VOID;
-  block(x0, z0, x0 + TILE_SIZE, z0 + TILE_SIZE, h,
-        void_x ? -FOUNDATION : hx, void_z ? -FOUNDATION : hz,
-        hx < h, hz < h, h > 2.0f ? 0.0f : 0.6f, cx0 * TILE_SIZE, cz0 * TILE_SIZE);
+  int wall_mat = theme_at(x, z)->wall;
+  if (hx < h) wall_side(&(Face){0, x1, z1}, void_x ? -FOUNDATION : hx, h, wall_mat, torch_face[z][x] & 1);
+  if (hz < h) wall_side(&(Face){1, x0, z1}, void_z ? -FOUNDATION : hz, h, wall_mat, torch_face[z][x] & 2);
+  if (cur_mat != MAT_TRIM) return;
+  top_quad(x0, z0, x1, z1, h, h > 2.0f ? 0.0f : 0.72f);
+
+  // Gate posts: where a low wall meets a doorway it rises into a squared pier.
+  if (h < 2.0f) {
+    if (level_tile(lv, x + 1, z) == T_DOOR) box(x1 - 0.55f, z0 + 0.25f, x1, z1 - 0.25f, h, 2.0f, 1.0f, 0.8f);
+    if (level_tile(lv, x - 1, z) == T_DOOR) box(x0, z0 + 0.25f, x0 + 0.55f, z1 - 0.25f, h, 2.0f, 1.0f, 0.8f);
+    if (level_tile(lv, x, z + 1) == T_DOOR) box(x0 + 0.25f, z1 - 0.55f, x1 - 0.25f, z1, h, 2.0f, 1.0f, 0.8f);
+    if (level_tile(lv, x, z - 1) == T_DOOR) box(x0 + 0.25f, z0, x1 - 0.25f, z0 + 0.55f, h, 2.0f, 1.0f, 0.8f);
+  }
 }
 
-static void pillar_tile(int x, int z, int cx0, int cz0)
+static int pillar_kind(int x, int z)
 {
-  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
-  float uo = cx0 * TILE_SIZE, vo = cz0 * TILE_SIZE;
-  // A worn plinth and a column; every third one has snapped off short.
-  float h = ((x * 7 + z * 3) % 3 == 0) ? PILLAR_H * 0.55f : PILLAR_H;
-  block(x0 + 0.1f, z0 + 0.1f, x0 + 1.9f, z0 + 1.9f, 0.3f, 0, 0, true, true, 0.8f, uo, vo);
-  block(x0 + 0.35f, z0 + 0.35f, x0 + 1.65f, z0 + 1.65f, h, 0.3f, 0.3f, true, true, 0.75f, uo, vo);
+  return theme_at(x, z)->pillar[(x + z) & 1];
 }
 
-static void add_torch(V3 pos, float yaw, float r, float g, float b, float radius, bool sconce)
+// An eight-sided drum, of which only the four camera-facing sides are built.
+// `top_y` gives the height of the top rim at each of the eight corners.
+static void drum(float cx, float cz, float r, float y0, const float top_y[8], float gain, bool cap, float cap_gain)
+{
+  BVert lo[5], hi[5];
+  for (int i = 0; i < 5; i++) {
+    int k = (i + 7) % 8;                                 // corners at -45, 0, 45, 90, 135 degrees
+    float a = (i - 1) * 0.785398f;
+    float nx = fm_cosf(a), nz = fm_sinf(a);
+    float px = cx + nx * r, pz = cz + nz * r, ty = top_y[k];
+    float u = -(i - 1) * 0.785398f * r * PX;
+    lo[i] = mk(px, y0, pz, nx, 0, nz, bake(px, y0, pz, nx, 0, nz, gain * 0.6f), u, (ty - y0) * PX);
+    hi[i] = mk(px, ty, pz, nx, 0, nz, bake(px, ty, pz, nx, 0, nz, gain), u, 0);
+  }
+  for (int i = 0; i < 4; i++) quad(lo[i + 1], lo[i], hi[i], hi[i + 1]);
+  if (!cap) return;
+  BVert rim[8];
+  for (int k = 0; k < 8; k++) {
+    float a = k * 0.785398f;                             // corner k sits at k * 45 degrees
+    float px = cx + fm_cosf(a) * r, pz = cz + fm_sinf(a) * r;
+    rim[k] = mk(px, top_y[k], pz, 0, 1, 0, bake(px, top_y[k], pz, 0, 1, 0, cap_gain), fm_cosf(a) * r * PX, fm_sinf(a) * r * PX);
+  }
+  for (int k = 1; k < 7; k++) tri(rim[0], rim[k + 1], rim[k]);
+}
+
+static void pillar_tile(int x, int z)
+{
+  if (cur_mat != MAT_TRIM) return;
+  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE, cx = x0 + 1.0f, cz = z0 + 1.0f;
+  float top[8];
+  switch (pillar_kind(x, z)) {
+    case PIL_COLUMN:
+      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);
+      for (int k = 0; k < 8; k++) top[k] = 2.75f;
+      drum(cx, cz, 0.46f, 0.35f, top, 1.0f, false, 0);
+      box(x0 + 0.38f, z0 + 0.38f, x0 + 1.62f, z0 + 1.62f, 2.75f, 3.05f, 0.9f, 0.3f);
+      break;
+    case PIL_BROKEN:
+      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);
+      for (int k = 0; k < 8; k++) top[k] = 1.15f + 0.42f * fm_sinf(k * 0.785398f + (hash2(x, z) & 7));
+      drum(cx, cz, 0.46f, 0.35f, top, 1.0f, true, 0.9f);
+      break;
+    case PIL_BRAZIER:
+      box(x0 + 0.45f, z0 + 0.45f, x0 + 1.55f, z0 + 1.55f, 0, 0.55f, 1.05f, 1.0f);
+      break;
+    case PIL_STATUE:
+      box(x0 + 0.20f, z0 + 0.20f, x0 + 1.80f, z0 + 1.80f, 0, 0.22f, 1.0f, 0.9f);
+      break;
+    default:   // the sarcophagus is a model on a low slab
+      box(x0 + 0.10f, z0 + 0.10f, x0 + 1.90f, z0 + 1.90f, 0, 0.14f, 1.0f, 0.9f);
+      break;
+  }
+}
+
+// ---- Torches and furniture ---------------------------------------------------------
+
+static void add_torch(V3 pos, float yaw, const float c[3], float radius, bool sconce, bool brazier)
 {
   if (torch_n >= MAX_TORCHES) return;
-  torches[torch_n++] = (Torch){pos, yaw, r, g, b, radius, sconce};
+  torches[torch_n++] = (Torch){pos, yaw, c[0], c[1], c[2], radius, sconce, brazier};
+}
+
+static void add_prop(int mesh, V3 pos, float yaw, float scale)
+{
+  if (prop_n >= MAX_LEVEL_PROPS) return;
+  props[prop_n++] = (LevelProp){pos, yaw, scale, (uint8_t)mesh, 0};
 }
 
 static void place_torches(void)
 {
   torch_n = 0;
+  memset(torch_face, 0, sizeof(torch_face));
   for (int z = 0; z < MAP_H; z++) {
     for (int x = 0; x < MAP_W; x++) {
+      uint8_t t = level_tile(lv, x, z);
+      const Theme *th = theme_at(x, z);
+      if (t == T_PILLAR && pillar_kind(x, z) == PIL_BRAZIER) {
+        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, th->torch, 9.0f, false, true);
+        continue;
+      }
       if (wall_h(x, z) < 2.0f) continue;
-      int room = level_room_at(lv, level_tile_center(x, z), -2.4f);
-      float r = 1.0f, g = 0.60f, b = 0.26f;
-      if (room == lv->boss_room) { r = 0.28f; g = 0.95f; b = 0.78f; }      // corpse-light
-      else if (room == 3) { r = 0.85f; g = 0.72f; b = 0.55f; }
-      if (is_open(x + 1, z) && z % 3 == 1)
-        add_torch(v3((x + 1) * TILE_SIZE + 0.28f, 2.05f, (z + 0.5f) * TILE_SIZE), 1.5708f, r, g, b, 9.5f, true);
-      else if (is_open(x, z + 1) && x % 3 == 1)
-        add_torch(v3((x + 0.5f) * TILE_SIZE, 2.05f, (z + 1) * TILE_SIZE + 0.28f), 0.0f, r, g, b, 9.5f, true);
+      float out = PILASTER_D + 0.30f;
+      if (is_open(x + 1, z) && z % 3 == 1) {
+        torch_face[z][x] |= 1;
+        add_torch(v3((x + 1) * TILE_SIZE + out, TORCH_H, (z + 0.5f) * TILE_SIZE), 1.5708f, th->torch, 9.5f, true, false);
+      } else if (is_open(x, z + 1) && x % 3 == 1) {
+        torch_face[z][x] |= 2;
+        add_torch(v3((x + 0.5f) * TILE_SIZE, TORCH_H, (z + 1) * TILE_SIZE + out), 0.0f, th->torch, 9.5f, true, false);
+      }
     }
   }
   // Fill lights: the brine glows faintly, and so does the reliquary's chest.
@@ -258,15 +473,90 @@ static void place_torches(void)
   for (int z = 0; z < MAP_H; z++)
     for (int x = 0; x < MAP_W; x++)
       if (level_tile(lv, x, z) == T_WATER) { wx += x + 0.5f; wz += z + 0.5f; wn++; }
-  if (wn) add_torch(v3(wx / wn * TILE_SIZE, 0.6f, wz / wn * TILE_SIZE), 0, 0.10f, 0.55f, 0.60f, 9.0f, false);
-  add_torch(v3(lv->chest_pos.x, 1.2f, lv->chest_pos.z), 0, 0.9f, 0.7f, 0.25f, 5.0f, false);
+  if (wn) add_torch(v3(wx / wn * TILE_SIZE, 0.6f, wz / wn * TILE_SIZE), 0, (const float[3]){0.10f, 0.55f, 0.60f}, 9.0f, false, false);
+  add_torch(v3(lv->chest_pos.x, 1.2f, lv->chest_pos.z), 0, (const float[3]){0.9f, 0.7f, 0.25f}, 5.0f, false, false);
 }
+
+static void place_props(void)
+{
+  prop_n = 0;
+  for (int z = 0; z < MAP_H; z++) {
+    for (int x = 0; x < MAP_W; x++) {
+      uint8_t t = level_tile(lv, x, z);
+      const Theme *th = theme_at(x, z);
+      uint32_t h = hash2(x * 3 + 1, z * 5 + 2);
+      float cx = (x + 0.5f) * TILE_SIZE, cz = (z + 0.5f) * TILE_SIZE;
+      float jx = ((h >> 8) & 15) / 15.0f - 0.5f, jz = ((h >> 12) & 15) / 15.0f - 0.5f;
+      float spin = ((h >> 16) & 63) * 0.1f;
+
+      if (t == T_PILLAR) {
+        switch (pillar_kind(x, z)) {
+          case PIL_BRAZIER: add_prop(MESH_BRAZIER, v3(cx, 0.55f, cz), spin, 1.0f); break;
+          case PIL_STATUE: add_prop(MESH_STATUE, v3(cx, 0.22f, cz), 0.785f, 1.0f); break;
+          case PIL_SARCOPHAGUS: add_prop(MESH_SARCOPHAGUS, v3(cx, 0.14f, cz), (h & 1) ? 0.0f : 1.5708f, 0.84f); break;
+          default: break;
+        }
+      } else if (t == T_WALL) {
+        float wh = wall_h(x, z);
+        if (wh > 2.0f && th->banner >= 0) {
+          // Banners hang on the bays between torches.
+          if (is_open(x + 1, z) && z % 3 == 0)
+            add_prop(th->banner, v3((x + 1) * TILE_SIZE + 0.02f, 1.0f, cz), 1.5708f, 1.0f);
+          else if (is_open(x, z + 1) && x % 3 == 0)
+            add_prop(th->banner, v3(cx, 1.0f, (z + 1) * TILE_SIZE + 0.02f), 0.0f, 1.0f);
+        } else if (wh > 0.0f && wh < 2.0f && h % 5 == 0 && theme_map[z][x] != TH_CORRIDOR) {
+          add_prop(th->ledge, v3(cx + jx * 0.6f, wh, cz + jz * 0.6f), spin, 1.0f);
+        }
+      } else if ((t == T_FLOOR) && h % 6 == 0) {
+        // Debris gathers at the foot of the back walls, where nobody walks it flat.
+        bool wall_x = wall_h(x - 1, z) > 2.0f, wall_z = wall_h(x, z - 1) > 2.0f;
+        if (wall_x || wall_z)
+          add_prop(th->clutter, v3(wall_x ? x * TILE_SIZE + 0.42f : cx + jx, 0.0f,
+                                   wall_z ? z * TILE_SIZE + 0.42f : cz + jz), spin, 1.0f);
+      }
+    }
+  }
+  for (int i = 0; i < prop_n; i++) {                     // furniture takes the light of where it stands
+    float c[3];
+    light_at(props[i].pos.x + 0.3f, props[i].pos.y + 0.8f, props[i].pos.z + 0.3f, 0, 1, 0, c);
+    float lum = (c[0] + c[1] + c[2]) / 3.0f;
+    props[i].shade = (uint8_t)clampi((int)((1.0f - lum * 1.5f) * 215.0f), 0, 215);
+  }
+}
+
+// ---- Entry points -------------------------------------------------------------------
 
 void levelmesh_init(void)
 {
-  tex[MAT_FLOOR] = sprite_load("rom:/floor.sprite");
-  tex[MAT_WALL] = sprite_load("rom:/wall.sprite");
+  tex[MAT_FLOOR_A] = sprite_load("rom:/floor_a.sprite");
+  tex[MAT_FLOOR_B] = sprite_load("rom:/floor_b.sprite");
+  tex[MAT_WALL_A] = sprite_load("rom:/wall_a.sprite");
+  tex[MAT_WALL_B] = sprite_load("rom:/wall_b.sprite");
+  tex[MAT_TRIM] = sprite_load("rom:/trim.sprite");
   tex[MAT_WATER] = sprite_load("rom:/water.sprite");
+}
+
+static void build_tile(int x, int z)
+{
+  uint8_t t = level_tile(lv, x, z);
+  switch (t) {
+    case T_FLOOR:
+    case T_PILLAR:
+      if (cur_mat == theme_at(x, z)->floor) floor_tile(x, z, false);
+      if (t == T_PILLAR) pillar_tile(x, z);
+      break;
+    case T_DOOR:
+      if (cur_mat == MAT_TRIM) floor_tile(x, z, false);  // a worn threshold slab
+      break;
+    case T_WATER:
+      if (cur_mat == MAT_WATER) floor_tile(x, z, true);
+      break;
+    case T_WALL:
+      wall_tile(x, z);
+      break;
+    default:
+      break;
+  }
 }
 
 void levelmesh_build(const Level *L)
@@ -281,35 +571,28 @@ void levelmesh_build(const Level *L)
   tri_total = 0;
 
   lv = L;
+  map_themes();
   place_torches();
+  place_props();
 
   for (int cz = 0; cz < CHUNKS_Z; cz++) {
     for (int cx = 0; cx < CHUNKS_X; cx++) {
-      int x0 = cx * CHUNK, z0 = cz * CHUNK;
-      for (int m = 0; m < MAT_COUNT; m++) {
-        bool any = false;
-        for (int z = z0; z < z0 + CHUNK && !any; z++)
-          for (int x = x0; x < x0 + CHUNK && !any; x++) {
-            uint8_t t = level_tile(L, x, z);
-            any = (m == MAT_FLOOR && (t == T_FLOOR || t == T_DOOR || t == T_PILLAR)) ||
-                  (m == MAT_WALL && (t == T_WALL || t == T_PILLAR)) ||
-                  (m == MAT_WATER && t == T_WATER);
-          }
-        if (!any) continue;
+      bool any = false;
+      for (int z = cz * CHUNK; z < (cz + 1) * CHUNK; z++)
+        for (int x = cx * CHUNK; x < (cx + 1) * CHUNK; x++)
+          any |= level_tile(L, x, z) != T_VOID;
+      if (!any) continue;
+      for (cur_mat = 0; cur_mat < MAT_COUNT; cur_mat++) {
         batch_tris = 0;
         rspq_block_begin();
-        for (int z = z0; z < z0 + CHUNK; z++) {
-          for (int x = x0; x < x0 + CHUNK; x++) {
-            uint8_t t = level_tile(L, x, z);
-            if (m == MAT_FLOOR && (t == T_FLOOR || t == T_DOOR || t == T_PILLAR)) floor_tile(x, z, x0, z0, false);
-            if (m == MAT_WATER && t == T_WATER) floor_tile(x, z, x0, z0, true);
-            if (m == MAT_WALL && t == T_WALL) wall_tile(x, z, x0, z0);
-            if (m == MAT_WALL && t == T_PILLAR) pillar_tile(x, z, x0, z0);
-          }
-        }
+        for (int z = cz * CHUNK; z < (cz + 1) * CHUNK; z++)
+          for (int x = cx * CHUNK; x < (cx + 1) * CHUNK; x++)
+            build_tile(x, z);
         flush();
-        chunk_block[cz][cx][m] = rspq_block_end();
-        chunk_tris[cz][cx][m] = (uint16_t)batch_tris;
+        rspq_block_t *block = rspq_block_end();
+        if (batch_tris == 0) { rspq_block_free(block); continue; }
+        chunk_block[cz][cx][cur_mat] = block;
+        chunk_tris[cz][cx][cur_mat] = (uint16_t)batch_tris;
         tri_total += batch_tris;
       }
     }
@@ -324,34 +607,43 @@ bool levelmesh_visible(V2 p, float margin)
   V2 d = v2_sub(p, focus);
   float right = (d.x - d.z) * 0.70711f;
   float up = (-d.x - d.z) * 0.70711f;
-  return fabsf(right) < 7.2f + margin && up < 6.4f + margin && up > -6.6f - margin;
+  return fabsf(right) < 6.0f + margin && up < 6.6f + margin && up > -5.4f - margin;
 }
 
 void levelmesh_draw(void)
 {
+  static uint8_t seen[CHUNKS_X * CHUNKS_Z][2];
+  int seen_n = 0;
   frame++;
+  for (int cz = 0; cz < CHUNKS_Z; cz++) {
+    for (int cx = 0; cx < CHUNKS_X; cx++) {
+      V2 c = v2((cx + 0.5f) * CHUNK * TILE_SIZE, (cz + 0.5f) * CHUNK * TILE_SIZE);
+      V2 d = v2_sub(c, focus);
+      float up = (-d.x - d.z) * 0.70711f;
+      // Chunks are 4 m across, and tall walls below the screen edge still poke into view.
+      if (!levelmesh_visible(c, 3.0f) && !(up < 0 && levelmesh_visible(c, 6.4f))) continue;
+      seen[seen_n][0] = (uint8_t)cx;
+      seen[seen_n][1] = (uint8_t)cz;
+      seen_n++;
+    }
+  }
   for (int m = 0; m < MAT_COUNT; m++) {
     bool bound = false;
-    for (int cz = 0; cz < CHUNKS_Z; cz++) {
-      for (int cx = 0; cx < CHUNKS_X; cx++) {
-        if (!chunk_block[cz][cx][m]) continue;
-        V2 c = v2((cx + 0.5f) * CHUNK * TILE_SIZE, (cz + 0.5f) * CHUNK * TILE_SIZE);
-        // Chunks are 8 m across; tall walls below the screen edge still poke into view.
-        V2 d = v2_sub(c, focus);
-        float up = (-d.x - d.z) * 0.70711f;
-        if (!levelmesh_visible(c, 6.0f) && !(up < 0 && levelmesh_visible(c, 9.0f))) continue;
-        if (!bound) {
-          rdpq_sprite_upload(TILE0, tex[m], &(rdpq_texparms_t){
-            .s.repeats = REPEAT_INFINITE, .t.repeats = REPEAT_INFINITE});
-          if (m == MAT_WATER) {
-            int ofs = (int)(frame * 6) % (32 * 32);
-            t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, (int16_t)ofs, (int16_t)(ofs / 2 * 2 % (32 * 32)));
-          }
-          bound = true;
+    for (int i = 0; i < seen_n; i++) {
+      int cx = seen[i][0], cz = seen[i][1];
+      if (!chunk_block[cz][cx][m]) continue;
+      if (!bound) {
+        rdpq_sync_pipe();
+        rdpq_sprite_upload(TILE0, tex[m], &(rdpq_texparms_t){
+          .s.repeats = REPEAT_INFINITE, .t.repeats = REPEAT_INFINITE});
+        if (m == MAT_WATER) {
+          int ofs = (int)(frame * 4) % (32 * 32);
+          t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, (int16_t)ofs, (int16_t)(ofs / 2 * 2 % (32 * 32)));
         }
-        rspq_block_run(chunk_block[cz][cx][m]);
-        gfx_add_tris(chunk_tris[cz][cx][m]);
+        bound = true;
       }
+      rspq_block_run(chunk_block[cz][cx][m]);
+      gfx_add_tris(chunk_tris[cz][cx][m]);
     }
     if (bound && m == MAT_WATER) t3d_state_set_vertex_fx(T3D_VERTEX_FX_NONE, 0, 0);
   }
@@ -359,4 +651,6 @@ void levelmesh_draw(void)
 
 int levelmesh_torch_count(void) { return torch_n; }
 const Torch *levelmesh_torch(int i) { return &torches[i]; }
+int levelmesh_prop_count(void) { return prop_n; }
+const LevelProp *levelmesh_prop(int i) { return &props[i]; }
 int levelmesh_tri_total(void) { return tri_total; }

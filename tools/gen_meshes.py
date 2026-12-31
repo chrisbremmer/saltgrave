@@ -506,9 +506,17 @@ def build_props():
     sconce.prism(5, -0.36, 0.0, 0.05, 0.11, iron, c0=(0, 0.26), c1=(0, 0.26))
     reg('SCONCE', sconce)
 
-    flame = Mesh(emissive=True)
-    flame.octa((0, 0.22, 0), (0.13, 0.30, 0.13), rgb('ff7a1e'), top=rgb('ffe08a'))
-    flame.octa((0, 0.14, 0), (0.08, 0.16, 0.08), rgb('fff0c0'))
+    flame = Mesh(emissive=True)                                               # a licking teardrop
+    hot, mid, cool = rgb('fff4c8'), rgb('ffb030'), rgb('e8480c')
+    flame.loft([((0, 0.00, 0), (0.0, 0.0), mid),
+                ((0, 0.06, 0), (0.13, 0.13), mid),
+                ((0.01, 0.20, 0.01), (0.15, 0.15), mid),
+                ((0.03, 0.36, 0.0), (0.09, 0.09), cool),
+                ((0.05, 0.56, 0.02), (0.0, 0.0), rgb('a82408'))], n=5, cap1=False)
+    flame.loft([((0, 0.04, 0), (0.0, 0.0), hot),
+                ((0, 0.10, 0), (0.07, 0.07), hot),
+                ((0.01, 0.24, 0), (0.05, 0.05), rgb('ffe890')),
+                ((0.02, 0.34, 0), (0.0, 0.0), mid)], n=4, cap1=False)
     reg('FLAME', flame)
 
     # Pickups.
@@ -558,6 +566,124 @@ def build_props():
         lance.poly([ring[i], ring[j], tip], hot, cols=[hot, hot, core])
         lance.poly([ring[j], ring[i], tail], hot, cols=[hot, hot, rgb('a02808')])
     reg('LANCE', lance)
+
+
+# ---------------------------------------------------------------------------
+# Crypt furniture. None of it has collision: free-standing pieces stand on
+# pillar tiles, the rest sits on wall tops or hangs from walls.
+# ---------------------------------------------------------------------------
+def build_decor():
+    iron, iron_hi, ember = rgb('2e3138'), rgb('6a7080'), rgb('ff8a2a')
+    stone, stone_dk, stone_hi = rgb('8f9388'), rgb('4c5250'), rgb('c4c8b8')
+    bone, bone_dk, wax = rgb('e2dcc2'), rgb('8c8468'), rgb('e8dcb0')
+    clay, clay_dk = rgb('8a4a2c'), rgb('4a2418')
+
+    brazier = Mesh('metal')                                                   # stands on a plinth
+    brazier.loft([((0, 0.52, 0), (0.10, 0.10), iron),
+                  ((0, 0.62, 0), (0.30, 0.30), iron),
+                  ((0, 0.84, 0), (0.46, 0.46), iron_hi),
+                  ((0, 0.90, 0), (0.48, 0.48), iron_hi),
+                  ((0, 0.86, 0), (0.40, 0.40), rgb('5a1c0a')),
+                  ((0, 0.80, 0), (0.0, 0.0), ember)], n=8, cap1=False)
+    for k in range(3):
+        a = math.radians(90 + 120 * k)
+        brazier.spike((math.cos(a) * 0.36, 0.0, math.sin(a) * 0.36), 0.66, 0.045, iron, iron_hi,
+                      rx=math.degrees(math.sin(a)) * 0.42, rz=-math.degrees(math.cos(a)) * 0.42, n=4)
+    brazier.loft([((0, 0.26, 0), (0.24, 0.24), iron), ((0, 0.31, 0), (0.24, 0.24), iron_hi)], n=6, cap1=False)
+    reg('BRAZIER', brazier)
+
+    sarc = Mesh('stone', ao=0.6)                                              # long axis along Z
+    sarc.taper(0.0, 0.14, 1.06, 2.14, 1.00, 2.08, stone_dk)
+    sarc.taper(0.14, 0.64, 0.86, 1.94, 0.94, 2.02, stone)
+    sarc.taper(0.64, 0.76, 1.04, 2.12, 0.92, 2.00, stone_hi)
+    sarc.ellipsoid((0, 0.80, -0.08), (0.24, 0.13, 0.66), stone_hi, stone, n=6, m=3)     # effigy
+    sarc.ellipsoid((0, 0.86, 0.66), (0.15, 0.13, 0.16), stone_hi, stone, n=6, m=3)
+    reg('SARCOPHAGUS', sarc)
+
+    statue = Mesh('stone', ao=0.55)                                           # a hooded mourner
+    statue.taper(0.0, 0.16, 1.10, 1.10, 1.02, 1.02, stone_dk)
+    statue.taper(0.16, 0.50, 0.90, 0.90, 0.86, 0.86, stone)
+    statue.loft([((0, 0.50, 0), (0.40, 0.36), stone_dk),
+                 ((0, 1.10, 0), (0.30, 0.26), stone),
+                 ((0, 1.70, 0.01), (0.27, 0.21), stone),
+                 ((0, 2.00, 0.02), (0.34, 0.23), stone_hi),
+                 ((0, 2.10, 0.03), (0.13, 0.12), stone)], n=8, cap1=True)
+    statue.loft([((0, 2.06, 0.03), (0.17, 0.17), front(stone, stone_dk)),
+                 ((0, 2.22, 0.05), (0.20, 0.21), front(stone_hi, rgb('20242a'))),
+                 ((0, 2.38, 0.02), (0.15, 0.18), stone_hi),
+                 ((0, 2.48, -0.04), (0.0, 0.0), stone)], n=8, cap1=False)
+    statue.ellipsoid((0, 1.52, 0.24), (0.13, 0.10, 0.10), stone_hi, stone, n=6, m=2)     # clasped hands
+    for sx in (-1, 1):
+        arm = Mesh()
+        arm.limb(0.52, 0.10, 0.08, stone, stone_dk, n=5)
+        statue.add(arm.rot_x(-38).rot_z(sx * 14).move(sx * 0.30, 1.94, 0.04))
+    reg('STATUE', statue)
+
+    def banner(name, field, field_dk, device):
+        m = Mesh('cloth', ao=0.8, crease=80)
+        m.box((-0.56, 1.96, 0.02), (0.56, 2.03, 0.09), rgb('4a3a24'))
+        cols, rows, w, top, length = 4, 4, 0.92, 1.97, 1.75
+        def pt(i, j):
+            u, t = i / cols, j / rows
+            y = top - t * length - (0.16 if (j == rows and i % 2 == 0) else 0.0)
+            return ((u - 0.5) * w, y, 0.05 + 0.03 * math.sin(u * math.pi * 2 + t * 4))
+        def col(i, j):
+            u, t = i / cols, j / rows
+            c = mix(field, field_dk, t)
+            if i == 2 and j in (1, 2):
+                c = device                                                    # the order's mark
+            elif i in (0, cols):
+                c = mix(c, device, 0.55)                                      # trimmed edges
+            return c
+        for j in range(rows):
+            for i in range(cols):
+                m.poly([pt(i, j + 1), pt(i + 1, j + 1), pt(i + 1, j), pt(i, j)], field,
+                       cols=[col(i, j + 1), col(i + 1, j + 1), col(i + 1, j), col(i, j)])
+        reg(name, m)
+    banner('BANNER_A', rgb('8c2218'), rgb('3a0c0a'), rgb('e0b04a'))
+    banner('BANNER_B', rgb('2f5a70'), rgb('0e1c28'), rgb('b9e0d0'))
+
+    candles = Mesh('bone', ao=0.8)
+    spots = [(-0.14, 0.02, 0.34), (0.10, -0.06, 0.24), (0.02, 0.14, 0.46)]
+    for x, z, h in spots:
+        candles.loft([((x, 0.0, z), (0.075, 0.075), bone_dk),
+                      ((x, 0.03, z), (0.045, 0.045), wax),
+                      ((x, h, z), (0.040, 0.040), wax)], n=5, cap1=True)
+    reg('CANDLES', candles)
+    flames = Mesh(emissive=True)
+    for x, z, h in spots:
+        flames.octa((x, h + 0.07, z), (0.035, 0.08, 0.035), rgb('ffb030'), top=rgb('fff4c8'))
+    reg('CANDLE_FLAMES', flames)
+
+    bones = Mesh('bone', ao=0.7)
+    bones.ellipsoid((0.0, 0.13, 0.0), (0.13, 0.13, 0.15), bone, bone_dk, n=6, m=3)
+    bones.box((-0.07, 0.0, 0.06), (0.07, 0.07, 0.17), bone_dk)
+    for sx in (-1, 1):
+        bones.box((sx * 0.055 - 0.03, 0.10, 0.125), (sx * 0.055 + 0.03, 0.16, 0.152), rgb('18120e'), skip='z')
+    for ang, x, z, ln in ((25, 0.30, 0.10, 0.46), (-50, -0.28, 0.18, 0.40), (80, 0.05, -0.30, 0.50), (-15, -0.2, -0.22, 0.34)):
+        b = Mesh()
+        b.box((-ln / 2, 0.0, -0.03), (ln / 2, 0.055, 0.03), bone)
+        b.box((-ln / 2 - 0.03, 0.0, -0.05), (-ln / 2 + 0.03, 0.07, 0.05), bone)
+        b.box((ln / 2 - 0.03, 0.0, -0.05), (ln / 2 + 0.03, 0.07, 0.05), bone)
+        bones.add(b.rot_y(ang).move(x, 0, z))
+    reg('BONES', bones)
+
+    rubble = Mesh('stone', ao=0.7)
+    for x, z, r, ang in ((0.0, 0.0, 0.26, 20), (0.34, 0.12, 0.17, 50), (-0.28, 0.20, 0.14, 75), (0.12, -0.32, 0.19, 10), (-0.30, -0.22, 0.11, 33)):
+        rock = Mesh()
+        rock.taper(0.0, r * 0.9, r * 1.9, r * 1.5, r * 1.1, r * 0.8, stone, c1=(r * 0.2, -r * 0.1), top=stone_hi)
+        rubble.add(rock.rot_y(ang).move(x, 0, z))
+    reg('RUBBLE', rubble)
+
+    urn = Mesh('stone', ao=0.75)
+    urn.loft([((0, 0.0, 0), (0.12, 0.12), clay_dk),
+              ((0, 0.10, 0), (0.21, 0.21), clay),
+              ((0, 0.30, 0), (0.25, 0.25), clay),
+              ((0, 0.46, 0), (0.15, 0.15), clay_dk),
+              ((0, 0.54, 0), (0.12, 0.12), clay),
+              ((0, 0.60, 0), (0.17, 0.17), rgb('c8a070')),
+              ((0, 0.57, 0), (0.10, 0.10), rgb('140c08'))], n=8, cap0=True, cap1=True)
+    reg('URN', urn)
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +773,7 @@ def build_all():
     build_brute()
     build_prior()
     build_props()
+    build_decor()
     build_decals()
 
 
