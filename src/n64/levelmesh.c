@@ -4,14 +4,15 @@
 #define CHUNKS_X (MAP_W / CHUNK)
 #define CHUNKS_Z (MAP_H / CHUNK)
 #define WALL_TALL 3.4f
-#define WALL_LOW 0.7f
+#define WALL_LOW 0.55f                   // knee height; also the top a standing brazier sits on
 #define BASE_H 0.5f                      // height of the dressed base course
 #define TORCH_H 2.05f
 #define FOUNDATION 2.5f                  // how far outer wall faces drop into the dark
 #define PX 16.0f                         // texels per metre: a 64-texel texture spans two tiles,
                                          // so it is magnified about 2x on screen and filtered smooth
 #define PILASTER_D 0.2f
-#define DARK 0x05060AFFu
+#define LIP 0.2f                         // width of the pale edge on every cap
+#define POST_NEAR 1.1f                   // gate piers between the camera and a room
 
 enum { MAT_FLOOR_A = 0, MAT_FLOOR_B, MAT_WALL_A, MAT_WALL_B, MAT_TRIM, MAT_WATER, MAT_COUNT };
 enum { PIL_COLUMN = 0, PIL_BROKEN, PIL_BRAZIER, PIL_SARCOPHAGUS, PIL_STATUE };
@@ -38,8 +39,8 @@ static const Theme themes[] = {
                     {PIL_STATUE, PIL_BRAZIER}, MESH_BANNER_A, MESH_CANDLES, MESH_RUBBLE},
   [TH_NAVE]      = {MAT_FLOOR_A, MAT_WALL_A, {0.68f, 0.80f, 0.94f}, {0.85f, 0.72f, 0.55f},
                     {PIL_BROKEN, PIL_COLUMN}, -1, MESH_URN, MESH_RUBBLE},
-  [TH_CHANCEL]   = {MAT_FLOOR_B, MAT_WALL_B, {0.80f, 0.72f, 0.96f}, {0.28f, 0.95f, 0.78f},
-                    {PIL_BRAZIER, PIL_STATUE}, MESH_BANNER_B, MESH_CANDLES, MESH_BONES},
+  [TH_CHANCEL]   = {MAT_FLOOR_B, MAT_WALL_B, {0.96f, 0.90f, 1.00f}, {0.28f, 0.95f, 0.78f},
+                    {PIL_BRAZIER, PIL_BRAZIER}, MESH_BANNER_B, MESH_CANDLES, MESH_BONES},
 };
 
 typedef struct {
@@ -134,6 +135,9 @@ static void map_themes(void)
 static void light_at(float x, float y, float z, float nx, float ny, float nz, float c[3])
 {
   c[0] = 0.150f; c[1] = 0.190f; c[2] = 0.295f;     // what little light there is with no torch
+  if (theme_at(level_tile_of(x), level_tile_of(z)) == &themes[TH_CHANCEL]) {
+    c[0] = 0.260f; c[1] = 0.260f; c[2] = 0.350f;   // the chancel's shadow stays readable
+  }
   for (int i = 0; i < torch_n; i++) {
     const Torch *t = &torches[i];
     float dx = t->pos.x - x, dy = t->pos.y - y, dz = t->pos.z - z;
@@ -275,17 +279,43 @@ static void face_quad(const Face *f, float t0, float t1, float y0, float y1, flo
   quad(v[0], v[1], v[2], v[3]);
 }
 
-// A horizontal quad (the top of something), lit at its corners.
-static void top_quad(float x0, float z0, float x1, float z1, float y, float gain)
+// Baked light with a minimum, so that a cap far from any fire is still stone.
+static uint32_t cap_colour(float x, float y, float z, float gain, int least)
 {
-  const float cx[4] = {x0, x1, x1, x0}, cz[4] = {z1, z1, z0, z0};
+  // High tops are lit as if at chest height: the torches hang below them.
+  uint32_t c = bake(x, fminf(y, 0.9f), z, 0, 1, 0, gain);
+  int r = (int)(c >> 24), g = (int)((c >> 16) & 0xFF), b = (int)((c >> 8) & 0xFF);
+  if (r < least) r = least;
+  if (g < least) g = least;
+  if (b < least + least / 8) b = least + least / 8;   // a touch cool, like the shadow
+  return ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 0xFF;
+}
+
+// One vertex of a cap's pale edge. It samples a plain part of the trim texture,
+// clear of the dark joints.
+static BVert lip_vert(float x, float y, float z, float gain, float along, float across)
+{
+  return mk(x, y, z, 0, 1, 0, cap_colour(x, y, z, gain * 1.45f, 88), along, across);
+}
+
+// The top of something, with a pale lip along whichever camera-facing edges
+// (+X, +Z) are exposed. The pieces are mitred so no vertex sits mid-edge.
+static void cap(float x0, float z0, float x1, float z1, float y, float gain, bool lip_x, bool lip_z)
+{
+  float xi = lip_x ? x1 - LIP : x1, zi = lip_z ? z1 - LIP : z1;
+  const float cx[4] = {x0, xi, xi, x0}, cz[4] = {zi, zi, z0, z0};
   BVert v[4];
-  for (int i = 0; i < 4; i++) {
-    // High tops are lit as if at chest height: the torches hang below them.
-    uint32_t c = gain <= 0.0f ? DARK : bake(cx[i], fminf(y, 0.9f), cz[i], 0, 1, 0, gain);
-    v[i] = mk(cx[i], y, cz[i], 0, 1, 0, c, (cx[i] - x0) * PX, (cz[i] - z0) * PX);
-  }
+  for (int i = 0; i < 4; i++)
+    v[i] = mk(cx[i], y, cz[i], 0, 1, 0, cap_colour(cx[i], y, cz[i], gain, 40),
+              (cx[i] - x0) * PX, (cz[i] - z0) * PX);
   quad(v[0], v[1], v[2], v[3]);
+  float w = (x1 - x0) * PX, d = (z1 - z0) * PX, wi = (xi - x0) * PX, di = (zi - z0) * PX;
+  if (lip_x)
+    quad(lip_vert(xi, y, zi, gain, di, 9), lip_vert(x1, y, z1, gain, d, 13),
+         lip_vert(x1, y, z0, gain, 0, 13), lip_vert(xi, y, z0, gain, 0, 9));
+  if (lip_z)
+    quad(lip_vert(x0, y, z1, gain, 0, 13), lip_vert(x1, y, z1, gain, w, 13),
+         lip_vert(xi, y, zi, gain, wi, 9), lip_vert(x0, y, zi, gain, 0, 9));
 }
 
 // A box's camera-facing sides (+X and +Z) and its top.
@@ -294,7 +324,40 @@ static void box(float x0, float z0, float x1, float z1, float y0, float y1, floa
   Face fx = {0, x1, z1}, fz = {1, x0, z1};
   face_quad(&fx, 0, z1 - z0, y0, y1, gain * 0.7f, gain, y1);
   face_quad(&fz, 0, x1 - x0, y0, y1, gain * 0.7f, gain, y1);
-  top_quad(x0, z0, x1, z1, y1, top_gain);
+  cap(x0, z0, x1, z1, y1, top_gain, true, true);
+}
+
+// The fight rooms have a dressed-stone medallion in the middle of the floor:
+// gives the eye a place to rest and marks the centre of the arena.
+static bool medallion(int x, int z, float *mx, float *mz, float *hx, float *hz)
+{
+  int i = level_room_at(lv, level_tile_center(x, z), 0.0f);
+  if (i < 0 || i == lv->chest_room) return false;
+  const Room *r = &lv->rooms[i];
+  int w = r->x1 - r->x0 + 1, d = r->z1 - r->z0 + 1;
+  int mw = (w & 1) ? 3 : (i == lv->boss_room ? 4 : 2), md = (d & 1) ? 3 : (i == lv->boss_room ? 4 : 2);
+  int tx = r->x0 + (w - mw) / 2, tz = r->z0 + (d - md) / 2;
+  *hx = mw * TILE_SIZE * 0.5f; *hz = md * TILE_SIZE * 0.5f;
+  *mx = tx * TILE_SIZE + *hx; *mz = tz * TILE_SIZE + *hz;
+  return x >= tx && x < tx + mw && z >= tz && z < tz + md;
+}
+
+static uint8_t floor_material(int x, int z)
+{
+  float a, b, c, d;
+  return medallion(x, z, &a, &b, &c, &d) ? MAT_TRIM : theme_at(x, z)->floor;
+}
+
+// Slow changes of tone across the paving, and a dimmer margin round the chancel.
+static float floor_tone(float x, float z, int x_tile, int z_tile)
+{
+  // Keyed on the vertex's own position, so tiles that share it agree.
+  float g = 0.92f + (hash2((int)lroundf(x) / 2, (int)lroundf(z) / 2) & 15) * 0.011f;
+  if (theme_at(x_tile, z_tile) != &themes[TH_CHANCEL]) return g;
+  const Room *r = &lv->rooms[lv->boss_room];
+  float edge = fminf(fminf(x - r->x0 * TILE_SIZE, (r->x1 + 1) * TILE_SIZE - x),
+                     fminf(z - r->z0 * TILE_SIZE, (r->z1 + 1) * TILE_SIZE - z));
+  return g * (0.62f + 0.38f * clampf(edge / 5.0f, 0.0f, 1.0f));
 }
 
 static void floor_tile(int x, int z, bool water)
@@ -303,19 +366,25 @@ static void floor_tile(int x, int z, bool water)
   float y = water ? -0.03f : 0.0f;
   float gain = water ? 1.3f : 1.0f;
   float px = water ? 8.0f : PX;
-  // Each texture covers a 2x2 block of tiles, and whole blocks are mirrored at
-  // random so the paving does not repeat in an obvious grid.
-  uint32_t h = hash2(x >> 1, z >> 1);
-  bool flip_u = !water && (h & 1), flip_v = !water && (h & 2);
-  float span = 2 * TILE_SIZE * px;
+  // Each texture covers a 2x2 block of tiles. So that the paving does not repeat
+  // in an obvious grid, each row of flagstone blocks is slid along by its own
+  // amount. Mirroring blocks instead would break the courses where they meet.
+  int slide = !water && cur_mat == MAT_FLOOR_A ? (int)(hash2(7, z >> 1) & 63) : 0;
+  float mx, mz, hx, hz;
+  bool inlay = !water && medallion(x, z, &mx, &mz, &hx, &hz);
   BVert g[3][3];
   for (int j = 0; j < 3; j++) {
     for (int i = 0; i < 3; i++) {
       float vx = x0 + i * 1.0f, vz = z0 + j * 1.0f;
-      float u = ((x & 1) * 2 + i) * px, v = ((z & 1) * 2 + j) * px;
-      if (flip_u) u = span - u;
-      if (flip_v) v = span - v;
+      float u = ((x & 1) * 2 + i) * px + slide, v = ((z & 1) * 2 + j) * px;
       float g_here = gain * floor_ao(vx, vz);
+      if (!water) g_here *= floor_tone(vx, vz, x, z);
+      if (inlay) {
+        // Concentric by vertex colour: dark border, bright band, pale heart.
+        float in = fminf(hx - fabsf(vx - mx), hz - fabsf(vz - mz));
+        g_here *= in < 0.5f ? 0.70f : in < 1.5f ? 1.30f : in < 2.5f ? 0.92f : 1.22f;
+        if (theme_at(x, z) == &themes[TH_CHANCEL]) g_here *= 0.82f;   // pale trim under its own fire
+      }
       if (water) {
         // Long ripples, pale where the brine laps at stone and dark in the middle.
         // The 32-texel texture repeats every two tiles across and every four along,
@@ -381,6 +450,15 @@ static void wall_side(const Face *f, float lo, float h, int wall_mat, bool pilas
   face_px = PX;
 }
 
+// A door on a room's +X or +Z side stands between the camera and that room, so
+// its piers stay short; on the far side they rise and frame the doorway.
+static float post_h(int dx, int dz)
+{
+  bool near = level_room_at(lv, level_tile_center(dx - 1, dz), 0.0f) >= 0 ||
+              level_room_at(lv, level_tile_center(dx, dz - 1), 0.0f) >= 0;
+  return near ? POST_NEAR : 2.0f;
+}
+
 static void wall_tile(int x, int z)
 {
   float h = wall_h(x, z);
@@ -391,14 +469,14 @@ static void wall_tile(int x, int z)
   if (hx < h) wall_side(&(Face){0, x1, z1}, void_x ? -FOUNDATION : hx, h, wall_mat, torch_face[z][x] & 1);
   if (hz < h) wall_side(&(Face){1, x0, z1}, void_z ? -FOUNDATION : hz, h, wall_mat, torch_face[z][x] & 2);
   if (cur_mat != MAT_TRIM) return;
-  top_quad(x0, z0, x1, z1, h, h > 2.0f ? 0.26f : 0.72f);
+  cap(x0, z0, x1, z1, h, h > 2.0f ? 0.45f : 0.82f, hx < h, hz < h);
 
   // Gate posts: where a low wall meets a doorway it rises into a squared pier.
   if (h < 2.0f) {
-    if (level_tile(lv, x + 1, z) == T_DOOR) box(x1 - 0.55f, z0 + 0.25f, x1, z1 - 0.25f, h, 2.0f, 1.0f, 0.8f);
-    if (level_tile(lv, x - 1, z) == T_DOOR) box(x0, z0 + 0.25f, x0 + 0.55f, z1 - 0.25f, h, 2.0f, 1.0f, 0.8f);
-    if (level_tile(lv, x, z + 1) == T_DOOR) box(x0 + 0.25f, z1 - 0.55f, x1 - 0.25f, z1, h, 2.0f, 1.0f, 0.8f);
-    if (level_tile(lv, x, z - 1) == T_DOOR) box(x0 + 0.25f, z0, x1 - 0.25f, z0 + 0.55f, h, 2.0f, 1.0f, 0.8f);
+    if (level_tile(lv, x + 1, z) == T_DOOR) box(x1 - 0.55f, z0 + 0.25f, x1, z1 - 0.25f, h, post_h(x + 1, z), 1.0f, 0.8f);
+    if (level_tile(lv, x - 1, z) == T_DOOR) box(x0, z0 + 0.25f, x0 + 0.55f, z1 - 0.25f, h, post_h(x - 1, z), 1.0f, 0.8f);
+    if (level_tile(lv, x, z + 1) == T_DOOR) box(x0 + 0.25f, z1 - 0.55f, x1 - 0.25f, z1, h, post_h(x, z + 1), 1.0f, 0.8f);
+    if (level_tile(lv, x, z - 1) == T_DOOR) box(x0 + 0.25f, z0, x1 - 0.25f, z0 + 0.55f, h, post_h(x, z - 1), 1.0f, 0.8f);
   }
 }
 
@@ -475,6 +553,18 @@ static void add_prop(int mesh, V3 pos, float yaw, float scale)
   props[prop_n++] = (LevelProp){pos, yaw, scale, (uint8_t)mesh, 0};
 }
 
+// Standing braziers on the chancel's knee-high camera-side walls, one opposite
+// each pillar. A wall top is solid ground, so nothing can walk through them.
+static const float BRAZIER_WARM[3] = {1.00f, 0.54f, 0.18f};
+
+static bool wall_brazier(int x, int z)
+{
+  const Room *r = &lv->rooms[lv->boss_room];
+  if (level_tile(lv, x, z) != T_WALL) return false;
+  return (x == r->x1 + 1 && (z == r->z0 + 2 || z == r->z1 - 2)) ||
+         (z == r->z1 + 1 && (x == r->x0 + 2 || x == r->x1 - 2));
+}
+
 static void place_torches(void)
 {
   torch_n = 0;
@@ -484,7 +574,12 @@ static void place_torches(void)
       uint8_t t = level_tile(lv, x, z);
       const Theme *th = theme_at(x, z);
       if (t == T_PILLAR && pillar_kind(x, z) == PIL_BRAZIER) {
-        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, th->torch, 9.0f, false, true);
+        float reach = th == &themes[TH_CHANCEL] ? 10.5f : 9.0f;
+        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, th->torch, reach, false, true);
+        continue;
+      }
+      if (wall_brazier(x, z)) {
+        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, BRAZIER_WARM, 9.0f, false, true);
         continue;
       }
       if (wall_h(x, z) < 2.0f) continue;
@@ -511,9 +606,12 @@ static void place_torches(void)
   static const float moon[3] = {0.34f, 0.50f, 0.78f};
   for (int i = 0; i < lv->room_count; i++) {
     const Room *r = &lv->rooms[i];
-    if (i == lv->boss_room) continue;                    // the chancel has its own fire
     float w = (r->x1 - r->x0 + 1) * TILE_SIZE, d = (r->z1 - r->z0 + 1) * TILE_SIZE;
     float cx = (r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, cz = (r->z0 + r->z1 + 1) * 0.5f * TILE_SIZE;
+    if (i == lv->boss_room) {                            // a warm glow on the arena floor, ringed by teal fire
+      add_torch(v3(cx, 3.6f, cz), 0, (const float[3]){0.92f, 0.62f, 0.22f}, 11.5f, false, false);
+      continue;
+    }
     int n = fmaxf(w, d) > 15.0f ? 2 : 1;
     for (int k = 0; k < n; k++) {
       float t = n == 1 ? 0.0f : (k == 0 ? -0.22f : 0.22f);
@@ -542,6 +640,8 @@ static void place_props(void)
           case PIL_SARCOPHAGUS: add_prop(MESH_SARCOPHAGUS, v3(cx, 0.14f, cz), (h & 1) ? 0.0f : 1.5708f, 0.84f); break;
           default: break;
         }
+      } else if (t == T_WALL && wall_brazier(x, z)) {
+        add_prop(MESH_BRAZIER, v3(cx, WALL_LOW, cz), spin, 1.0f);
       } else if (t == T_WALL) {
         float wh = wall_h(x, z);
         if (wh > 2.0f && th->banner >= 0) {
@@ -588,7 +688,7 @@ static void build_tile(int x, int z)
   switch (t) {
     case T_FLOOR:
     case T_PILLAR:
-      if (cur_mat == theme_at(x, z)->floor) floor_tile(x, z, false);
+      if (cur_mat == floor_material(x, z)) floor_tile(x, z, false);
       if (t == T_PILLAR) pillar_tile(x, z);
       break;
     case T_DOOR:

@@ -37,6 +37,7 @@ static uint32_t pulse;
 
 static const color_t PANEL = {10, 8, 14, 176};
 static const color_t EDGE = {96, 88, 76, 255};
+static const color_t PLATE = {13, 11, 17, 226};      // interior of a framed panel
 
 int hud_text_width(int font, const char *text)
 {
@@ -52,10 +53,35 @@ int hud_rarity_style(int rarity)
        : rarity == RARITY_LEGENDARY ? ST_LEGEND : ST_WHITE;
 }
 
+// A bronze-capped stud on a corner of the frame.
+static void stud(float x, float y)
+{
+  gfx_rect(x, y, x + 5, y + 5, RGBA32(6, 5, 8, 255));
+  gfx_rect(x + 1, y + 1, x + 4, y + 4, RGBA32(150, 122, 78, 255));
+  gfx_rect(x + 1, y + 1, x + 3, y + 2, RGBA32(232, 216, 170, 255));
+}
+
+// The one frame every panel shares: a dark outline, two pixels of bevelled iron
+// lit from the top left, an inner accent line and a stud on each corner.
+static void plate(float x0, float y0, float x1, float y1, color_t fill, color_t accent)
+{
+  const color_t outline = {4, 3, 6, 255}, lit = {128, 120, 112, 255}, dark = {62, 56, 58, 255};
+  gfx_rect(x0 + 4, y0 + 4, x1 - 4, y1 - 4, fill);
+  gfx_frame_rect(x0, y0, x1, y1, outline);
+  gfx_rect(x0 + 1, y0 + 1, x1 - 1, y0 + 3, lit);
+  gfx_rect(x0 + 1, y0 + 3, x0 + 3, y1 - 1, lit);
+  gfx_rect(x0 + 3, y1 - 3, x1 - 1, y1 - 1, dark);
+  gfx_rect(x1 - 3, y0 + 3, x1 - 1, y1 - 3, dark);
+  gfx_frame_rect(x0 + 3, y0 + 3, x1 - 3, y1 - 3, accent);
+  stud(x0, y0);
+  stud(x1 - 5, y0);
+  stud(x0, y1 - 5);
+  stud(x1 - 5, y1 - 5);
+}
+
 void hud_panel(float x0, float y0, float x1, float y1, color_t border)
 {
-  gfx_rect(x0, y0, x1, y1, PANEL);
-  gfx_frame_rect(x0, y0, x1, y1, border);
+  plate(x0, y0, x1, y1, PLATE, border);
 }
 
 void hud_init(void)
@@ -195,19 +221,20 @@ static void draw_vitals(const World *w)
   const Player *p = &w->player;
   int hp_max = maxi(1, p->stats.hp_max);
 
-  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 182, "LV %d", p->level);
+  // Kept short and low, so as little of the fight as possible is behind it.
+  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 196, "LV %d", p->level);
   if (p->level < PLAYER_LEVEL_CAP)
-    bar(SAFE_X + 34, 185, 66, 3, (float)p->xp / (float)maxi(1, (int)xp_needed(p->level)), 0, RGBA32(200, 170, 80, 255));
+    bar(SAFE_X + 34, 199, 56, 3, (float)p->xp / (float)maxi(1, (int)xp_needed(p->level)), 0, RGBA32(200, 170, 80, 255));
 
-  bar(SAFE_X, 195, 100, 9, (float)p->hp / hp_max, hp_lag / hp_max, RGBA32(190, 34, 30, 255));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X + 105, 196, "%d/%d", maxi(0, p->hp), hp_max);
+  bar(SAFE_X, 208, 90, 7, (float)p->hp / hp_max, hp_lag / hp_max, RGBA32(190, 34, 30, 255));
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X + 95, 206, "%d/%d", maxi(0, p->hp), hp_max);
 
   const float ew = 80;
-  bar(SAFE_X, 209, ew, 6, (float)p->ember / EMBER_MAX, 0, RGBA32(235, 120, 30, 255));
+  bar(SAFE_X, 219, ew, 4, (float)p->ember / EMBER_MAX, 0, RGBA32(235, 120, 30, 255));
   // Notches at the two ability costs.
-  gfx_rect(SAFE_X + ew * LANCE_COST / EMBER_MAX, 209, SAFE_X + ew * LANCE_COST / EMBER_MAX + 1, 215, RGBA32(20, 12, 8, 255));
-  gfx_rect(SAFE_X + ew * SWEEP_COST / EMBER_MAX, 209, SAFE_X + ew * SWEEP_COST / EMBER_MAX + 1, 215, RGBA32(20, 12, 8, 255));
-  gfx_text(FONT_SMALL, ST_EMBER, AL_LEFT, SAFE_X + ew + 5, 208, "%d", p->ember);
+  gfx_rect(SAFE_X + ew * LANCE_COST / EMBER_MAX, 219, SAFE_X + ew * LANCE_COST / EMBER_MAX + 1, 223, RGBA32(20, 12, 8, 255));
+  gfx_rect(SAFE_X + ew * SWEEP_COST / EMBER_MAX, 219, SAFE_X + ew * SWEEP_COST / EMBER_MAX + 1, 223, RGBA32(20, 12, 8, 255));
+  gfx_text(FONT_SMALL, ST_EMBER, AL_LEFT, SAFE_X + ew + 5, 216, "%d", p->ember);
 }
 
 static void draw_slots(const World *w)
@@ -218,7 +245,7 @@ static void draw_slots(const World *w)
     {215, 220, 235, 255}, {255, 140, 50, 255}, {255, 205, 95, 255}, {235, 70, 65, 255}};
   const int cd[HUD_SLOTS] = {p->dodge_cd, p->sweep_cd, p->lance_cd, p->potion_cd};
   const bool afford[HUD_SLOTS] = {true, p->ember >= SWEEP_COST, p->ember >= LANCE_COST, p->potions > 0};
-  const float size = 22, pitch = 25, y = 198;
+  const float size = 22, pitch = 25, y = SAFE_B - 22;
   float x0 = SAFE_R - (pitch * (HUD_SLOTS - 1) + size);
 
   for (int i = 0; i < HUD_SLOTS; i++) {
@@ -242,9 +269,26 @@ static void draw_boss(const World *w)
   const Enemy *b = &w->enemies[w->boss_slot];
   if (!enemy_alive(b)) return;
   float hp_max = (float)maxi(1, b->hp_max);
-  gfx_text(FONT_BIG, b->phase ? ST_RED : ST_TEAL, AL_CENTER, SCREEN_W / 2, SAFE_Y, "%s", ENEMY_DEF[EN_BOSS].name);
-  bar(60, 37, 200, 6, b->hp / hp_max, boss_lag / hp_max, b->phase ? RGBA32(200, 50, 60, 255) : RGBA32(40, 170, 150, 255));
+  // Phase two stays in the Prior's bone and teal: the name pales, the bar and
+  // its frame brighten and beat, and a sigil appears on either side.
+  float beat = b->phase ? 0.5f + 0.5f * fm_sinf(pulse * 0.3f) : 0.0f;
+  color_t fill = b->phase ? RGBA32(120 + (int)(50 * beat), 215 + (int)(25 * beat), 195 + (int)(25 * beat), 255)
+                          : RGBA32(40, 170, 150, 255);
+  color_t accent = b->phase ? RGBA32(110, 200 + (int)(55 * beat), 185 + (int)(50 * beat), 255)
+                            : RGBA32(36, 92, 86, 255);
+  plate(52, 32, 268, 48, RGBA32(8, 8, 12, 200), accent);
+  gfx_text(FONT_BIG, b->phase ? ST_WHITE : ST_TEAL, AL_CENTER, SCREEN_W / 2, SAFE_Y, "%s", ENEMY_DEF[EN_BOSS].name);
+  bar(60, 37, 200, 6, b->hp / hp_max, boss_lag / hp_max, fill);
   gfx_rect(160, 37, 161, 43, RGBA32(10, 8, 12, 255));    // the half-way mark where the Prior turns
+  if (b->phase) {
+    float half = hud_text_width(FONT_BIG, ENEMY_DEF[EN_BOSS].name) * 0.5f + 9;
+    for (int side = -1; side <= 1; side += 2) {
+      float x = SCREEN_W / 2 + side * half, y = SAFE_Y + 8;
+      gfx_rect(x - 1, y - 4, x + 1, y + 4, accent);
+      gfx_rect(x - 2, y - 2, x + 2, y + 2, accent);
+      gfx_rect(x - 4, y - 1, x + 4, y + 1, accent);
+    }
+  }
 }
 
 static void draw_enemy_bars(const World *w)
@@ -255,13 +299,13 @@ static void draw_enemy_bars(const World *w)
     if (!levelmesh_visible(e->pos, 1.0f)) continue;
     float sx, sy;
     if (!gfx_project(scene_enemy_head(e), &sx, &sy)) continue;
-    float half = (e->type == EN_BRUTE ? 14 : 10) + (e->elite ? 4 : 0);
-    sy -= 6;
+    float half = (e->type == EN_BRUTE ? 13 : 9) + (e->elite ? 3 : 0);
+    sy -= 10;                                   // clear of the crown, which leans up-screen
     if (sx < SAFE_X + half || sx > SAFE_R - half || sy < SAFE_Y || sy > SAFE_B - 50) continue;
     float fill = clampf((float)e->hp / (float)maxi(1, e->hp_max), 0.0f, 1.0f);
-    gfx_rect(sx - half - 1, sy - 1, sx + half + 1, sy + 4, e->elite ? RGBA32(232, 192, 88, 255) : RGBA32(8, 6, 10, 220));
-    gfx_rect(sx - half, sy, sx + half, sy + 3, RGBA32(40, 14, 14, 255));
-    gfx_rect(sx - half, sy, sx - half + 2 * half * fill, sy + 3, RGBA32(220, 50, 40, 255));
+    gfx_rect(sx - half - 1, sy - 1, sx + half + 1, sy + 3, e->elite ? RGBA32(232, 192, 88, 255) : RGBA32(8, 6, 10, 220));
+    gfx_rect(sx - half, sy, sx + half, sy + 2, RGBA32(40, 14, 14, 255));
+    gfx_rect(sx - half, sy, sx - half + 2 * half * fill, sy + 2, RGBA32(220, 50, 40, 255));
   }
 }
 
@@ -308,8 +352,11 @@ static void draw_banner(void)
   int life = banner_count > 1 ? BANNER_TICKS / 2 : BANNER_TICKS;
   bool faint = banner_age < 2 || banner_age > life - 6;
   float half = fmaxf(hud_text_width(FONT_BIG, b->title), hud_text_width(FONT_SMALL, b->sub)) * 0.5f + 12;
-  float y = boss_lag > 0 ? 50 : 20;         // a strip at the top, clear of the fight
-  gfx_rect(160 - half, y - 4, 160 + half, y + (b->sub[0] ? 33 : 20), RGBA32(6, 5, 9, faint ? 70 : 130));
+  half = fminf(half + 4, (SAFE_R - SAFE_X) * 0.5f);
+  float y = boss_lag > 0 ? 54 : 20;         // a strip at the top, clear of the fight
+  float y1 = y + (b->sub[0] ? 35 : 23);
+  if (faint) gfx_rect(160 - half, y - 4, 160 + half, y1, RGBA32(6, 5, 9, 80));   // arriving or leaving
+  else plate(160 - half, y - 4, 160 + half, y1, RGBA32(9, 8, 13, 176), gfx_style_color(b->style));
   gfx_text(FONT_BIG, faint ? ST_DIM : b->style, AL_CENTER, 160, y, "%s", b->title);
   if (b->sub[0]) gfx_text(FONT_SMALL, faint ? ST_DIM : ST_GREY, AL_CENTER, 160, y + 20, "%s", b->sub);
 }

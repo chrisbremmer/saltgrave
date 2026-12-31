@@ -73,12 +73,12 @@ def build_player():
     cloth, cloth_dk, cloth_hi = rgb('a3261a'), rgb('4a0f0d'), rgb('d2452c')
     steel, steel_dk, steel_hi = rgb('8b93a2'), rgb('474d5a'), rgb('d3d9e2')
     leather, leather_dk, gold = rgb('4a3324'), rgb('2a1c15'), rgb('e0b04a')
-    void, coal = rgb('0a0606'), rgb('ffd884')
+    void, coal = rgb('0a0606'), rgb('ffe890')
 
     torso = Mesh('metal')
     torso.loft([((0, -0.03, 0), (0.200, 0.150), front(steel_dk, cloth)),
-                ((0, 0.14, 0), (0.215, 0.160), front(steel, cloth)),
-                ((0, 0.30, 0.01), (0.275, 0.195), front(steel_hi, cloth_hi)),
+                ((0, 0.14, 0), (0.215, 0.160), front(steel, cloth_hi)),
+                ((0, 0.30, 0.01), (0.275, 0.195), front(steel_hi, rgb('ffd27a'))),   # tabard mark
                 ((0, 0.43, 0.0), (0.265, 0.180), front(steel, cloth_hi)),
                 ((0, 0.50, 0.0), (0.130, 0.115), steel_dk)], n=8, sq=0.86)
     torso.loft([((0, 0.47, 0), (0.150, 0.130), gold),                          # gorget
@@ -93,7 +93,7 @@ def build_player():
     hips.box((-0.055, -0.045, 0.150), (0.055, 0.045, 0.185), gold)             # buckle
     hips.loft([((0, -0.40, 0), (0.300, 0.250), front(cloth_dk, gold, cloth_dk)),   # skirts
                ((0, -0.34, 0), (0.290, 0.240), front(cloth_dk, cloth, cloth_dk)),
-               ((0, -0.16, 0), (0.255, 0.205), front(cloth, cloth_hi, cloth_dk)),
+               ((0, -0.16, 0), (0.255, 0.205), front(cloth, rgb('f0a048'), cloth_dk)),
                ((0, -0.02, 0), (0.212, 0.162), front(cloth, cloth_hi, cloth))], n=8, cap1=False)
     hips.loft([((0, -0.02, 0), (0.160, 0.120), leather_dk),                    # pelvis under the skirts
                ((0, -0.20, 0), (0.150, 0.115), leather_dk)], n=6, cap0=True, cap1=False)
@@ -106,8 +106,12 @@ def build_player():
                ((0, 0.29, -0.010), (0.185, 0.205), front(cloth_hi, mix(void, cloth, 0.5))),
                ((0, 0.36, -0.045), (0.110, 0.130), cloth),
                ((0, 0.42, -0.110), (0.0, 0.0), cloth_dk)], n=8, cap1=False)
-    for sx in (-1, 1):                                                         # coals for eyes
-        head.box((sx * 0.066 - 0.034, 0.150, 0.196), (sx * 0.066 + 0.034, 0.198, 0.216), coal, skip='z')
+
+    visor = Mesh(emissive=True)                                                # coals that burn in the hood
+    for sx in (-1, 1):                                                         # slanted slits laid on the cowl
+        slit = [(sx * 0.016, 0.122, 0.224), (sx * 0.134, 0.146, 0.186),
+                (sx * 0.134, 0.214, 0.208), (sx * 0.016, 0.180, 0.246)]
+        visor.poly(slit if sx > 0 else slit[::-1], coal)
 
     def arm():
         m = Mesh('cloth')
@@ -177,6 +181,7 @@ def build_player():
         ('HIPS', hips, None, (0, 0.92, 0)),
         ('TORSO', torso, None, (0, 0.95, 0)),
         ('HEAD', head, 'TORSO', (0, 0.53, 0.0)),
+        ('VISOR', visor, 'HEAD', (0, 0, 0)),
         ('ARM_L', arm(), 'TORSO', (-0.335, 0.40, 0)),
         ('FOREARM_L', forearm(), 'ARM_L', (0, -0.28, 0)),
         ('ARM_R', arm(), 'TORSO', (0.335, 0.40, 0)),
@@ -197,7 +202,7 @@ def build_player():
 # ---------------------------------------------------------------------------
 def build_husk():
     flesh, flesh_dk, flesh_hi = rgb('86b3a4'), rgb('3a5c5a'), rgb('cfe6d2')
-    rust = rgb('b4582a')
+    rust = rgb('4f9478')                                                  # verdigris
     rag, rag_dk = rgb('3d4a38'), rgb('1f2a22')
     bone, kelp, glow = rgb('e6e2cc'), rgb('24402c'), rgb('c8fff0')
     void = rgb('0b1210')
@@ -210,7 +215,7 @@ def build_husk():
                ((0, 0.54, 0.13), (0.075, 0.075), flesh)], n=6, cap0=True)
     body.loft([((0, -0.34, 0.0), (0.215, 0.175), rag_dk),                      # ragged wrap
                ((0, -0.04, 0.0), (0.180, 0.140), rag)], n=6, cap1=False)
-    body.loft([((0, 0.47, 0.115), (0.105, 0.105), rust),                       # iron collar, rusted through
+    body.loft([((0, 0.47, 0.115), (0.105, 0.105), rust),                       # iron collar, gone green
                ((0, 0.53, 0.130), (0.100, 0.100), scale_col(rust, 0.6))], n=6, cap1=False)
     body.dome((-0.17, 0.40, 0.02), (0.090, 0.085, 0.090), bone, flesh_dk, n=5, steps=2)   # barnacles
     body.dome((0.10, 0.36, -0.09), (0.075, 0.075, 0.075), bone, flesh_dk, n=5, steps=2)
@@ -326,7 +331,7 @@ def build_spitter():
 # ---------------------------------------------------------------------------
 def build_brute():
     hide, hide_dk, hide_hi = rgb('4d6a7c'), rgb('22323e'), rgb('7fa3b4')
-    belly, coral, coral_hi = rgb('9fb7a8'), rgb('c9643c'), rgb('f2c39a')
+    belly, coral, coral_hi = rgb('9fb7a8'), rgb('4e9c8a'), rgb('d4ecdc')   # cold sea-growths
     bone, iron, glow = rgb('e9e3cb'), rgb('3a3f47'), rgb('7ffff0')
     void = rgb('0a1014')
 
@@ -395,30 +400,33 @@ def build_brute():
 # above the floor in salt-stiff vestments, mitred, with a trident crozier.
 # ---------------------------------------------------------------------------
 def build_prior():
-    robe, robe_dk, robe_hi = rgb('3a5f7a'), rgb('16283a'), rgb('6aa3b4')
-    salt, stole, gold = rgb('b9cfc6'), rgb('b0863a'), rgb('e6c15a')
-    bone, bone_dk, glow = rgb('e4dcc0'), rgb('8a8468'), rgb('7ffff0')
-    void, wood = rgb('06090c'), rgb('3a2a1c')
+    robe, robe_dk, robe_hi = rgb('12918a'), rgb('09484e'), rgb('2cc4ac')     # drowned teal
+    salt, stole, gilt = rgb('8fcab2'), rgb('4fae8c'), rgb('78c4a0')           # verdigris, never gold
+    bone, bone_dk, glow = rgb('d8d8bc'), rgb('5f7866'), rgb('7ffff0')
+    void, wood = rgb('06090c'), rgb('24342e')
+
+    def folds(col, face=None):                                                # light ridge, dark trough
+        return lambda i: face if (face and i == 0) else (robe_dk if i % 2 else col)
 
     lower = Mesh('cloth')
-    lower.loft([((0, 0.10, 0.0), (0.640, 0.640), front(salt, salt)),
-                ((0, 0.22, 0.0), (0.580, 0.580), front(robe_dk, stole)),
-                ((0, 0.62, 0.0), (0.450, 0.430), front(robe, stole, robe_dk)),
-                ((0, 1.05, 0.0), (0.330, 0.290), front(robe_hi, gold, robe)),
-                ((0, 1.36, 0.0), (0.265, 0.215), front(robe, gold, robe))], n=10, cap1=False, uwrap=4)
+    lower.loft([((0, 0.10, 0.0), (0.640, 0.640), front(salt, salt, stole)),    # tide-stained hem
+                ((0, 0.22, 0.0), (0.580, 0.580), folds(robe_dk, stole)),
+                ((0, 0.62, 0.0), (0.450, 0.430), folds(robe, stole)),
+                ((0, 1.05, 0.0), (0.330, 0.290), folds(robe_hi, salt)),
+                ((0, 1.36, 0.0), (0.265, 0.215), front(robe, salt, robe))], n=10, cap1=False, uwrap=4)
     lower._map(lambda p: (p[0], p[1] + (0.11 if p[1] < 0.15 and
                                         math.sin(5 * math.atan2(p[0], p[2])) > 0.2 else 0.0), p[2]))
     lower.loft([((0, 0.30, 0), (0.50, 0.50), void),                            # darkness under the hem
                 ((0, 0.34, 0), (0.0, 0.0), void)], n=10, cap1=False)
 
     torso = Mesh('cloth')
-    torso.loft([((0, -0.02, 0.0), (0.255, 0.205), front(robe, bone_dk)),
-                ((0, 0.28, 0.02), (0.330, 0.235), front(robe_hi, bone)),
+    torso.loft([((0, -0.02, 0.0), (0.255, 0.205), front(robe_dk, bone_dk)),
+                ((0, 0.28, 0.02), (0.330, 0.235), front(robe, bone)),
                 ((0, 0.47, 0.02), (0.350, 0.235), front(robe_hi, bone)),
                 ((0, 0.58, 0.02), (0.130, 0.115), bone_dk)], n=8)
-    torso.loft([((0, 0.36, 0.01), (0.520, 0.300), front(robe_dk, gold, robe_dk)),      # mantle
-                ((0, 0.50, 0.01), (0.400, 0.260), front(robe, gold)),
-                ((0, 0.60, 0.01), (0.170, 0.150), salt)], n=8, cap1=False)
+    torso.loft([((0, 0.36, 0.01), (0.520, 0.300), front(salt, salt, stole)),           # mantle, pale edged
+                ((0, 0.50, 0.01), (0.400, 0.260), front(stole, salt)),
+                ((0, 0.60, 0.01), (0.170, 0.150), bone_dk)], n=8, cap1=False)
     for sx in (-1, 1):
         torso.spike((sx * 0.44, 0.46, 0.0), 0.30, 0.07, salt, bone, rz=-sx * 38, n=4)
         torso.spike((sx * 0.33, 0.52, -0.10), 0.22, 0.055, salt, bone, rz=-sx * 14, rx=-20, n=4)
@@ -426,18 +434,21 @@ def build_prior():
     head = Mesh('bone')
     head.ellipsoid((0, 0.14, 0.02), (0.170, 0.185, 0.190), bone, bone_dk, n=8, m=4)
     head.ellipsoid((0, -0.01, 0.08), (0.095, 0.070, 0.095), bone_dk, void, n=5, m=2)       # jaw
-    head.loft([((0, 0.20, 0.0), (0.175, 0.165), gold),                         # mitre
-               ((0, 0.27, 0.0), (0.185, 0.150), front(robe, gold)),
-               ((0, 0.52, 0.0), (0.150, 0.085), front(robe_hi, gold)),
-               ((0, 0.74, 0.0), (0.0, 0.0), salt)], n=8, cap1=False)
+    head.loft([((0, 0.20, 0.0), (0.175, 0.165), salt),                         # mitre
+               ((0, 0.27, 0.0), (0.185, 0.150), front(robe, bone)),
+               ((0, 0.52, 0.0), (0.150, 0.085), front(robe_hi, bone)),
+               ((0, 0.74, 0.0), (0.0, 0.0), bone)], n=8, cap1=False)
     for sx in (-1, 1):
         head.box((sx * 0.068 - 0.046, 0.095, 0.150), (sx * 0.068 + 0.046, 0.170, 0.196), void, skip='z')
-        head.box((sx * 0.068 - 0.024, 0.112, 0.196), (sx * 0.068 + 0.024, 0.155, 0.206), glow, skip='z')
+
+    eyes = Mesh(emissive=True)                                                 # corpse-light in the sockets
+    for sx in (-1, 1):
+        eyes.box((sx * 0.072 - 0.032, 0.108, 0.200), (sx * 0.072 + 0.032, 0.156, 0.224), glow, skip='zXxYy')   # front face only
 
     def arm():
         m = Mesh('cloth')
         m.limb(0.44, 0.105, 0.130, robe, robe_dk, n=6)
-        m.loft([((0, -0.62, -0.03), (0.175, 0.175), salt),                     # hanging sleeve
+        m.loft([((0, -0.62, -0.03), (0.175, 0.175), stole),                     # hanging sleeve
                 ((0, -0.40, 0.0), (0.135, 0.135), robe_dk)], n=6, cap1=False)
         return m
 
@@ -453,13 +464,13 @@ def build_prior():
     staff.loft([((0, -1.05, 0), (0.0, 0.0), wood),
                 ((0, -0.95, 0), (0.032, 0.032), wood),
                 ((0, 1.30, 0), (0.030, 0.030), scale_col(wood, 1.5)),
-                ((0, 1.36, 0), (0.075, 0.075), gold),
-                ((0, 1.44, 0), (0.035, 0.035), gold)], n=5)
-    staff.box((-0.30, 1.42, -0.035), (0.30, 1.49, 0.035), gold)
+                ((0, 1.36, 0), (0.075, 0.075), gilt),
+                ((0, 1.44, 0), (0.035, 0.035), gilt)], n=5)
+    staff.box((-0.30, 1.42, -0.035), (0.30, 1.49, 0.035), gilt)
     for x, h in ((-0.27, 0.42), (0.0, 0.62), (0.27, 0.42)):                    # trident tines
-        staff.spike((x, 1.47, 0), h, 0.045, gold, salt, n=4)
+        staff.spike((x, 1.47, 0), h, 0.045, gilt, salt, n=4)
     for sx in (-1, 1):
-        staff.spike((sx * 0.30, 1.455, 0), 0.12, 0.04, gold, rz=-sx * 100, n=4)
+        staff.spike((sx * 0.30, 1.455, 0), 0.12, 0.04, gilt, rz=-sx * 100, n=4)
 
     orb = Mesh(emissive=True)                                                  # the corpse-light it carries
     orb.ellipsoid((0, 0, 0), (0.11, 0.13, 0.11), rgb('eafff8'), rgb('30d8b8'), n=6, m=3)
@@ -468,13 +479,14 @@ def build_prior():
         ('ROBE', lower, None, (0, 0, 0)),
         ('TORSO', torso, 'ROBE', (0, 1.34, 0)),
         ('HEAD', head, 'TORSO', (0, 0.62, 0.03)),
+        ('EYES', eyes, 'HEAD', (0, 0, 0)),
         ('ARM_L', arm(), 'TORSO', (-0.41, 0.47, 0)),
         ('FOREARM_L', forearm(), 'ARM_L', (0, -0.44, 0)),
         ('ARM_R', arm(), 'TORSO', (0.41, 0.47, 0)),
         ('FOREARM_R', forearm(), 'ARM_R', (0, -0.44, 0)),
         ('STAFF', staff, 'FOREARM_R', (0, -0.46, 0.03)),
         ('ORB', orb, 'STAFF', (0, 1.72, 0.10)),
-    ], height=2.9, floor_shade=0.55)
+    ], height=2.9, floor_shade=0.72)
 
 
 # ---------------------------------------------------------------------------
@@ -483,26 +495,70 @@ def build_prior():
 def build_props():
     wood, iron, gold = rgb('5a3c24'), rgb('4a4e56'), rgb('d0a444')
 
-    chest = Mesh(ao=0.6)
-    chest.box((-0.55, 0.0, -0.36), (0.55, 0.46, 0.36), wood, top=rgb('1a1210'))
-    for x in (-0.5, 0.0, 0.5):
-        chest.box((x - 0.06, 0.0, -0.38), (x + 0.06, 0.48, 0.38), iron)
-    chest.box((-0.08, 0.26, 0.36), (0.08, 0.44, 0.41), gold, skip='z')
+    # The reliquary chest: warm wood bound in gold under a domed lid.
+    wood, wood_dk, gold_hi = rgb('7c4a24'), rgb('55301a'), rgb('f2cc66')
+    bands = ((-0.56, -0.43, gold), (-0.43, -0.07, wood), (-0.07, 0.07, gold),
+             (0.07, 0.43, wood), (0.43, 0.56, gold))
+
+    chest = Mesh('wood', ao=0.65)
+    for x0, x1, col in bands:
+        chest.quad((x0, 0.06, 0.36), (x1, 0.06, 0.36), (x1, 0.46, 0.36), (x0, 0.46, 0.36), col)
+        chest.quad((x1, 0.06, -0.36), (x0, 0.06, -0.36), (x0, 0.46, -0.36), (x1, 0.46, -0.36), scale_col(col, 0.8))
+    for sx in (-1, 1):
+        chest.poly_out([(sx * 0.56, 0.06, -0.36), (sx * 0.56, 0.06, 0.36), (sx * 0.56, 0.46, 0.36),
+                        (sx * 0.56, 0.46, -0.36)], (0, 0.25, 0), wood_dk)
+    chest.quad((-0.56, 0.45, 0.36), (0.56, 0.45, 0.36), (0.56, 0.45, -0.36), (-0.56, 0.45, -0.36),
+               rgb('8a6420'))                                                  # heaped coin, seen when open
+    for x, z, r in ((-0.26, 0.06, 0.15), (0.05, -0.08, 0.19), (0.30, 0.08, 0.13)):
+        chest.octa((x, 0.45, z), (r, 0.09, r), gold, top=gold_hi)
+    chest.box((-0.59, 0.37, 0.34), (0.59, 0.47, 0.39), gold, top=gold_hi, skip='zy')     # front rim
+    chest.box((-0.60, 0.0, -0.40), (0.60, 0.07, 0.40), iron, skip='y')                   # iron foot
+    chest.box((-0.11, 0.20, 0.36), (0.11, 0.41, 0.42), gold_hi, skip='z')                # lock plate
+    chest.quad((-0.025, 0.24, 0.425), (0.025, 0.24, 0.425), (0.025, 0.34, 0.425), (-0.025, 0.34, 0.425),
+               rgb('1a1008'))
     reg('CHEST', chest)
 
-    lid = Mesh(ao=0.8)                                                        # pivots on its back edge
-    lid.taper(0.0, 0.26, 1.10, 0.72, 0.96, 0.40, wood, c0=(0, 0.36), c1=(0, 0.36))
-    for x in (-0.5, 0.0, 0.5):
-        lid.taper(0.0, 0.28, 0.12, 0.76, 0.12, 0.44, iron, c0=(x, 0.36), c1=(x, 0.36))
+    lid = Mesh('wood', ao=0.85)                                               # pivots on its back edge
+    prof = [(0.72, 0.0)]
+    for k in range(6):                                                        # (z, y), front to back
+        a = math.pi * k / 5
+        prof.append((0.36 + 0.36 * math.cos(a), 0.05 + 0.27 * math.sin(a)))
+    prof.append((0.0, 0.0))
+    mid = (0.0, 0.02, 0.36)
+    for x0, x1, col in bands:
+        for (z0, y0), (z1, y1) in zip(prof, prof[1:]):
+            lit = 0.82 + 0.5 * min(y0, y1)
+            lid.poly_out([(x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1)],
+                         (mid[0] + (x0 + x1) / 2, mid[1], mid[2]), scale_col(col, lit))
+    for sx in (-1, 1):
+        for (z0, y0), (z1, y1) in zip(prof, prof[1:]):
+            lid.poly_out([(sx * 0.56, 0.0, 0.36), (sx * 0.56, y0, z0), (sx * 0.56, y1, z1)],
+                         (0, 0.1, 0.36), gold)
+    lid.quad((-0.56, 0.0, 0.0), (0.56, 0.0, 0.0), (0.56, 0.0, 0.72), (-0.56, 0.0, 0.72), wood_dk)
     reg('CHEST_LID', lid)
 
-    gate = Mesh(ao=0.55)                                                      # one 2 m portcullis section
+    # One 2 m portcullis section of rusted iron. The camera only ever sees its
+    # +Z face (doors are turned 0 or 90 degrees), so backs are left out.
+    gate = Mesh('metal', ao=0.6)
+    bar_iron, rust, stud = rgb('4e4446'), rgb('87502e'), rgb('b8a284')
     for i in range(5):
         x = -0.8 + i * 0.4
-        gate.box((x - 0.06, 0.0, -0.06), (x + 0.06, 2.3, 0.06), iron)
-        gate.prism(4, -0.22, 0.0, 0.0, 0.085, iron, c0=(x, 0), c1=(x, 0), caps='')
-    for y in (0.55, 1.35, 2.1):
-        gate.box((-1.0, y - 0.06, -0.08), (1.0, y + 0.06, 0.08), scale_col(iron, 0.8))
+        x0, x1, lo, hi = x - 0.065, x + 0.065, 0.22, 2.25
+        gate.poly([(x0, lo, 0.06), (x1, lo, 0.06), (x1, hi, 0.06), (x0, hi, 0.06)], rust,
+                  cols=[rust, rust, bar_iron, bar_iron])
+        for ex, sx in ((x0, -1), (x1, 1)):
+            gate.poly_out([(ex, lo, -0.06), (ex, lo, 0.06), (ex, hi, 0.06), (ex, hi, -0.06)],
+                          (x, 1.0, 0.0), scale_col(bar_iron, 0.55))
+        gate.prism(4, 0.02, 0.22, 0.0, 0.09, rust, c0=(x, 0), c1=(x, 0), caps='', phase=math.pi / 4)
+    for y in (0.55, 1.35):
+        gate.box((-1.0, y - 0.07, -0.08), (1.0, y + 0.07, 0.09), scale_col(bar_iron, 0.85),
+                 top=rgb('7a6a62'), skip='zxX')
+    gate.box((-1.0, 2.18, -0.11), (1.0, 2.42, 0.11), rgb('3a3234'), top=rgb('8c7c70'), skip='zxX')
+    for y in (0.55, 1.35):
+        for i in range(5):
+            x = -0.8 + i * 0.4
+            gate.quad((x, y - 0.065, 0.095), (x + 0.065, y, 0.095), (x, y + 0.065, 0.095),
+                      (x - 0.065, y, 0.095), stud)
     reg('GATE', gate)
 
     sconce = Mesh(ao=0.8)                                                     # wall torch bracket, faces +Z
@@ -534,21 +590,46 @@ def build_props():
     flask.prism(6, 0.40, 0.50, 0.07, 0.07, rgb('7a5a3a'))
     reg('FLASK', flask)
 
-    it_weapon = Mesh(ao=1.0)
-    it_weapon.box((-0.04, 0.0, -0.04), (0.04, 0.22, 0.04), rgb('5a3c24'))
-    it_weapon.box((-0.16, 0.22, -0.05), (0.16, 0.28, 0.05), rgb('c8c8d0'))
-    it_weapon.taper(0.28, 0.95, 0.14, 0.05, 0.03, 0.02, rgb('e8e8f0'))
+    # Loot is centred on its origin and always turned toward the camera by the
+    # renderer. Mid values and a gold or bronze second colour keep the shape
+    # readable once the rarity tint is mixed in.
+    steel, steel_hi, steel_dk = rgb('8a93a8'), rgb('c2c8d6'), rgb('474e62')
+    grip, bronze = rgb('4a2a1a'), rgb('96703c')
+
+    it_weapon = Mesh('metal', ao=1.0)
+    it_weapon.octa((0, -0.40, 0), (0.07, 0.07, 0.055), gold)
+    it_weapon.box((-0.04, -0.36, -0.035), (0.04, -0.17, 0.035), grip, skip='Yy')
+    it_weapon.box((-0.23, -0.17, -0.05), (0.23, -0.09, 0.05), gold)
+    it_weapon.taper(-0.09, 0.29, 0.19, 0.05, 0.16, 0.04, steel_hi, caps='')
+    it_weapon.taper(0.29, 0.47, 0.16, 0.04, 0.0, 0.0, steel_hi, caps='')
+    it_weapon.quad((-0.02, -0.08, 0.028), (0.02, -0.08, 0.028), (0.02, 0.28, 0.028), (-0.02, 0.28, 0.028),
+                   steel_dk)
     reg('ITEM_WEAPON', it_weapon)
 
-    it_armor = Mesh(ao=0.8)
-    it_armor.taper(0.0, 0.48, 0.40, 0.24, 0.58, 0.3, rgb('e0e0e8'))
+    it_armor = Mesh('metal', ao=0.85)
+    it_armor.taper(-0.27, -0.04, 0.32, 0.20, 0.40, 0.22, steel, caps='y')      # waist
+    it_armor.taper(-0.04, 0.17, 0.40, 0.22, 0.50, 0.22, steel_hi)              # chest
     for sx in (-1, 1):
-        it_armor.box((sx * 0.29 - 0.12, 0.38, -0.14), (sx * 0.29 + 0.12, 0.54, 0.14), rgb('c0c0cc'))
+        it_armor.taper(0.17, 0.27, 0.14, 0.18, 0.08, 0.12, steel, c0=(sx * 0.17, 0), top=steel_hi)   # neck between
+        it_armor.taper(0.02, 0.23, 0.22, 0.26, 0.13, 0.18, steel_dk, c0=(sx * 0.32, 0),
+                       c1=(sx * 0.30, 0), top=steel_hi)                        # pauldron
+        it_armor.quad((sx * 0.32 - 0.11, 0.02, 0.135), (sx * 0.32 + 0.11, 0.02, 0.135),
+                      (sx * 0.32 + 0.095, 0.08, 0.125), (sx * 0.32 - 0.095, 0.08, 0.125), gold)
+    it_armor.box((-0.18, -0.30, -0.12), (0.18, -0.21, 0.12), grip, skip='y')
+    it_armor.quad((0, -0.07, 0.118), (0.09, 0.05, 0.118), (0, 0.15, 0.118), (-0.09, 0.05, 0.118), gold)
     reg('ITEM_ARMOR', it_armor)
 
-    it_charm = Mesh(ao=1.0)
-    it_charm.octa((0, 0.3, 0), (0.17, 0.26, 0.10), rgb('f0f0f8'))
-    it_charm.box((-0.03, 0.54, -0.03), (0.03, 0.66, 0.03), rgb('c8c8d0'))
+    it_charm = Mesh('metal', ao=1.0)
+    for sx in (-1, 1):                                                         # the cord, a V
+        it_charm.poly_out([(sx * 0.02, 0.02, 0), (sx * 0.09, 0.05, 0), (sx * 0.27, 0.39, 0),
+                           (sx * 0.19, 0.41, 0)], (0, 0, -1), bronze)
+    hexa = [(0.23 * math.sin(math.pi * k / 3), -0.14 + 0.23 * math.cos(math.pi * k / 3)) for k in range(6)]
+    for k in range(6):
+        (ax, ay), (bx, by) = hexa[k], hexa[(k + 1) % 6]
+        it_charm.poly_out([(0, -0.14, 0.05), (ax, ay, 0.05), (bx, by, 0.05)], (0, -0.14, -1), gold)
+        it_charm.poly_out([(ax, ay, 0.05), (bx, by, 0.05), (bx, by, -0.05), (ax, ay, -0.05)],
+                          (0, -0.14, 0), bronze)
+    it_charm.octa((0, -0.14, 0.06), (0.12, 0.14, 0.07), rgb('dfe4f4'), top=rgb('ffffff'))
     reg('ITEM_CHARM', it_charm)
 
     # Projectiles (unlit so they glow in the dark).
@@ -672,11 +753,23 @@ def build_decor():
         bones.add(b.rot_y(ang).move(x, 0, z))
     reg('BONES', bones)
 
-    rubble = Mesh('stone', ao=0.7)
-    for x, z, r, ang in ((0.0, 0.0, 0.26, 20), (0.34, 0.12, 0.17, 50), (-0.28, 0.20, 0.14, 75), (0.12, -0.32, 0.19, 10), (-0.30, -0.22, 0.11, 33)):
-        rock = Mesh()
-        rock.taper(0.0, r * 0.9, r * 1.9, r * 1.5, r * 1.1, r * 0.8, stone, c1=(r * 0.2, -r * 0.1), top=stone_hi)
-        rubble.add(rock.rot_y(ang).move(x, 0, z))
+    # Low broken flags in floor values: irregular five-sided slabs, never cubes.
+    grit, grit_top = rgb('4a4b47'), rgb('6c6e66')
+    rubble = Mesh('stone', ao=0.8)
+    for x, z, r, h, turn in ((0.0, 0.0, 0.30, 0.10, 0.3), (0.38, 0.14, 0.18, 0.06, 1.4),
+                             (-0.32, 0.22, 0.16, 0.08, 2.2), (0.12, -0.34, 0.21, 0.05, 0.9),
+                             (-0.30, -0.24, 0.11, 0.06, 4.0)):
+        base, top = [], []
+        for k in range(5):
+            a = turn + 2 * math.pi * k / 5
+            j = r * (1.0, 0.68, 1.15, 0.8, 0.95)[(k + int(turn * 3)) % 5]
+            px, pz = x + math.sin(a) * j, z + math.cos(a) * j
+            base.append((px, 0.0, pz))
+            top.append((x + (px - x) * 0.66, h * (1.0 + 0.3 * math.sin(a)), z + (pz - z) * 0.66))
+        for k in range(5):
+            n = (k + 1) % 5
+            rubble.quad(base[k], base[n], top[n], top[k], grit)
+        rubble.poly(top, grit_top)
     reg('RUBBLE', rubble)
 
     urn = Mesh('stone', ao=0.75)

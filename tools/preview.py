@@ -2,6 +2,7 @@
 """Developer preview: software-renders the character rigs in their rest pose.
 
 Usage: preview.py OUT.png [RIG ...]        (needs Pillow; not part of the build)
+       preview.py OUT.png --mesh MESH ...  (single meshes, e.g. CHEST GATE)
 
 Each rig is drawn from the game camera's elevation, front and back, large and
 at roughly its in-game pixel size, with the same kind of lighting the game
@@ -104,9 +105,46 @@ def rig_tris(rig_name, yaw_deg):
     return out
 
 
+def mesh_tris(name, yaw_deg):
+    """Triangles of one registered mesh, rotated by yaw."""
+    mesh = dict(gen_meshes.MESHES)[name]
+    cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+
+    def turn(v):
+        return (v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy)
+    return [([(turn(tuple(c / UNITS_PER_M for c in pos)), turn(n), col) for pos, n, col, _st in tri],
+             mesh.emissive) for tri in mesh.triangles()]
+
+
+def mesh_sheet(out_path, names):
+    """--mesh: each mesh large at two angles, then at its in-game pixel size."""
+    cell_w, cell_h = 250, 250
+    sheet = Image.new('RGB', (cell_w * 3, cell_h * len(names)), (22, 18, 20))
+    meshes = dict(gen_meshes.MESHES)
+    for row, name in enumerate(names):
+        reach = max(math.sqrt(sum(c * c for c in p)) for f in meshes[name].faces for p in f[0])
+
+        def centred(yaw, px_per_m, size):
+            # render() puts the origin near the bottom; slide the mesh to the middle.
+            tris = mesh_tris(name, yaw)
+            v = [p[1] * math.cos(ELEV) - p[2] * math.sin(ELEV) for t, _ in tris for p, _n, _c in t]
+            dy = (0.36 * size[1] / px_per_m - (min(v) + max(v)) / 2) / math.cos(ELEV)
+            tris = [([((p[0], p[1] + dy, p[2]), n, c) for p, n, c in t], e) for t, e in tris]
+            return render(tris, px_per_m, size, bg=(70, 72, 82))
+        for col, yaw in enumerate((-20, 35)):
+            sheet.paste(centred(yaw, 100 / max(reach, 0.2), (cell_w, cell_h)), (col * cell_w, row * cell_h))
+        small = centred(0, 31, (cell_w // 3, cell_h // 3))       # 31 px per metre, as in game
+        sheet.paste(small.resize((cell_w // 3 * 3, cell_h // 3 * 3), Image.NEAREST), (2 * cell_w, row * cell_h))
+        print(name, len(list(meshes[name].triangles())), 'triangles')
+    sheet.save(out_path)
+    print('wrote', out_path)
+
+
 def main():
     out_path = sys.argv[1]
     gen_meshes.build_all()
+    if sys.argv[2:3] == ['--mesh']:
+        return mesh_sheet(out_path, sys.argv[3:])
     names = sys.argv[2:] or [name for name, _ in gen_meshes.RIGS]
     heights = {'PL': 2.3, 'HUSK': 2.0, 'SPIT': 1.9, 'BRUTE': 2.7, 'PRIOR': 3.7}
     cell_w, cell_h = 250, 330

@@ -41,6 +41,7 @@ typedef struct {
   int16_t value, age;
   uint8_t font, style;
   char sign;             // '+', '-' or 0
+  int8_t dx;             // sideways drift in pixels over its life
 } Number;
 
 typedef struct {
@@ -146,9 +147,9 @@ static void rise(V2 at, int n, color_t c, float radius, int life)
 
 static void number(V3 at, int value, int font, int style, char sign)
 {
-  at.x += frand(-0.35f, 0.35f);
-  at.z += frand(-0.35f, 0.35f);
-  numbers[next_number] = (Number){at, (int16_t)value, 0, (uint8_t)font, (uint8_t)style, sign};
+  static const int8_t fan[6] = {0, -13, 12, -6, 17, -18};
+  numbers[next_number] = (Number){at, (int16_t)value, 0, (uint8_t)font, (uint8_t)style, sign,
+                                  fan[next_number % 6]};
   next_number = (next_number + 1) % MAX_NUMBERS;
 }
 
@@ -543,7 +544,9 @@ void fx_draw_2d(void)
     float sx, sy;
     if (!gfx_project(n->pos, &sx, &sy)) continue;
     float t = (float)n->age / NUMBER_LIFE;
-    sy -= 22.0f * (1.0f - (1.0f - t) * (1.0f - t)) + gfx_font_height(n->font);
+    float rise = 1.0f - (1.0f - t) * (1.0f - t);
+    sy -= 22.0f * rise + gfx_font_height(n->font);
+    sx += n->dx * rise;
     if (sx < 24 || sx > SCREEN_W - 24 || sy < 16 || sy > SCREEN_H - 40) continue;
     int style = t > 0.8f ? ST_DIM : n->style;
     if (n->sign) gfx_text(n->font, style, AL_CENTER, sx, sy, "%c%d", n->sign, n->value);

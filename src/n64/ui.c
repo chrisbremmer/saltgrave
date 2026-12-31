@@ -11,15 +11,20 @@
 #define CX (SCREEN_W / 2)
 
 static sprite_t *slot_icon[SLOT_COUNT];
+static sprite_t *slot_art[SLOT_COUNT];     // 32x32, for the selected item
 
 static const color_t SHADE = {6, 5, 9, 215};
 static const color_t RULE = {150, 84, 36, 255};
+static const color_t IRON = {74, 66, 62, 255};        // accent of a plain frame
 
 void ui_init(void)
 {
   slot_icon[SLOT_WEAPON] = sprite_load("rom:/icon_weapon.sprite");
   slot_icon[SLOT_ARMOR] = sprite_load("rom:/icon_armor.sprite");
   slot_icon[SLOT_CHARM] = sprite_load("rom:/icon_charm.sprite");
+  slot_art[SLOT_WEAPON] = sprite_load("rom:/icon_weapon_big.sprite");
+  slot_art[SLOT_ARMOR] = sprite_load("rom:/icon_armor_big.sprite");
+  slot_art[SLOT_CHARM] = sprite_load("rom:/icon_charm_big.sprite");
 }
 
 // Word-wrapped text; returns the height it used.
@@ -146,13 +151,15 @@ void ui_intro_draw(int frames)
 // ---- Inventory ------------------------------------------------------------------
 
 #define CELL 24
-#define CELL_PITCH 26
-#define GRID_X SAFE_X
-#define EQUIP_Y 42
-#define BAG_Y 74
+#define CELL_PITCH 25
+#define GRID_X (SAFE_X + 6)
+#define EQUIP_Y 45
+#define BAG_Y 76
 #define BAG_COLS 4
 #define BAG_ROWS (BAG_SLOTS / BAG_COLS)
-#define PANEL_X 136
+#define PANEL_X 139
+#define PANEL_TOP 39
+#define PANEL_BOTTOM 208
 
 static int inv_row, inv_col;       // row 0 is the equipped gear, rows 1.. the bag
 static int inv_armed;              // bag slot waiting for a second C-left, or -1
@@ -244,18 +251,59 @@ static void draw_cell(float x, float y, const Item *it, bool cursor, bool armed,
   }
 }
 
+// What wearing `it` instead of the current piece would change, as the combat
+// code would total it. Returns the number of changed stats written.
+typedef struct { const char *name; int delta; } StatDiff;
+
+static int stat_diffs(const Player *p, const Item *it, StatDiff *out)
+{
+  Item worn[EQUIP_SLOTS];
+  Stats now, then;
+  memcpy(worn, p->equip, sizeof(worn));
+  stats_compute(&now, worn, p->level);
+  worn[it->slot - 1] = *it;
+  stats_compute(&then, worn, p->level);
+
+  const StatDiff all[] = {                  // most important first: rows may be cut
+    {"Damage", (then.dmg_min + then.dmg_max) / 2 - (now.dmg_min + now.dmg_max) / 2},
+    {"Armor", then.armor - now.armor},
+    {"Life", then.hp_max - now.hp_max},
+    {"Haste", then.aspd_pct - now.aspd_pct},
+    {"Crit", then.crit_pct - now.crit_pct},
+    {"Leech", then.life_on_hit - now.life_on_hit},
+    {"Ember", then.ember_on_hit - now.ember_on_hit},
+    {"Move", then.move_pct - now.move_pct},
+    {"Burn", then.burn_pct - now.burn_pct},
+    {"Dodge", then.dodge_cd_pct - now.dodge_cd_pct},
+  };
+  int n = 0;
+  for (int i = 0; i < (int)(sizeof(all) / sizeof(all[0])); i++)
+    if (all[i].delta != 0) out[n++] = all[i];
+  return n;
+}
+
+// The selected item's icon at double size in a framed niche.
+static void draw_art(float x, float y, const Item *it)
+{
+  color_t rc = scene_rarity_color(it->rarity);
+  gfx_rect(x, y, x + 36, y + 36, RGBA32(26, 22, 32, 255));
+  gfx_rect(x + 3, y + 3, x + 33, y + 33, RGBA32(rc.r / 5, rc.g / 5, rc.b / 5, 255));
+  gfx_frame_rect(x, y, x + 36, y + 36, rc);
+  gfx_sprite(slot_art[it->slot], x + 2, y + 2, rc);
+}
+
 // The right-hand panel: what the selected item is and how it compares.
 static void draw_details(const World *w)
 {
   const Player *p = &w->player;
   bool equipped;
   const Item *it = selected_item(w, &equipped);
-  const float x = PANEL_X + 7;
-  const int width = SAFE_R - PANEL_X - 12;
-  float y = EQUIP_Y + 6;
+  const float x = PANEL_X + 8;
+  const int width = SAFE_R - PANEL_X - 14;
+  float y = PANEL_TOP + 8;
   char buf[48];
 
-  hud_panel(PANEL_X, EQUIP_Y, SAFE_R, 206, RGBA32(96, 88, 76, 255));
+  hud_panel(PANEL_X, PANEL_TOP, SAFE_R, PANEL_BOTTOM, item_empty(it) ? IRON : scene_rarity_color(it->rarity));
   if (item_empty(it)) {
     static const char *const slot_label[EQUIP_SLOTS] = {"No weapon", "No armor", "No charm"};
     gfx_text(FONT_BIG, ST_DIM, AL_LEFT, x, y, "%s", equipped ? slot_label[inv_col] : "Empty");
@@ -263,17 +311,27 @@ static void draw_details(const World *w)
   }
 
   item_name(it, buf, sizeof(buf));
-  y += paragraph(FONT_BIG, hud_rarity_style(it->rarity), x, y, width, buf) + 2;
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, x, y, "%s %s", item_rarity_name(it->rarity), item_slot_name(it->slot));
-  y += 13;
+  y += paragraph(FONT_BIG, hud_rarity_style(it->rarity), x, y, width, buf) + 3;
 
-  if (it->slot == SLOT_WEAPON) {
-    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x, y, "Damage %d-%d", item_weapon_min(it), item_weapon_max(it));
-    y += 11;
-  } else if (it->slot == SLOT_ARMOR) {
-    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x, y, "Armor %d", item_armor_base(it));
-    y += 11;
-  }
+  const Item *worn = &p->equip[it->slot - 1];
+  int diff = item_score(it) - item_score(worn);
+  draw_art(x, y, it);
+  gfx_text(FONT_SMALL, hud_rarity_style(it->rarity), AL_LEFT, x + 42, y + 2, "%s", item_rarity_name(it->rarity));
+  if (it->slot == SLOT_WEAPON)          // the headline number sits beside the icon
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x + 42, y + 13, "Damage %d-%d", item_weapon_min(it), item_weapon_max(it));
+  else if (it->slot == SLOT_ARMOR)
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x + 42, y + 13, "Armor %d", item_armor_base(it));
+  else
+    gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, x + 42, y + 13, "%s", item_slot_name(it->slot));
+  if (equipped)
+    gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, x + 42, y + 25, "Equipped");
+  else if (item_empty(worn))
+    gfx_text(FONT_SMALL, ST_GREEN, AL_LEFT, x + 42, y + 25, "Slot is free");
+  else
+    gfx_text(FONT_SMALL, diff > 0 ? ST_GREEN : diff < 0 ? ST_RED : ST_GREY, AL_LEFT, x + 42, y + 25, "%s",
+             diff > 0 ? "Upgrade" : diff < 0 ? "Downgrade" : "Even trade");
+  y += 40;
+
   for (int i = 0; i < ITEM_MAX_AFFIX; i++) {
     if (it->aff_type[i] == AF_NONE) continue;
     item_affix_text(it, i, buf, sizeof(buf));
@@ -281,33 +339,20 @@ static void draw_details(const World *w)
     y += 11;
   }
   if (it->legend != LEG_NONE)
-    y += paragraph(FONT_SMALL, ST_LEGEND, x, y + 2, width, item_legend_text(it)) + 4;
+    y += paragraph(FONT_SMALL, ST_LEGEND, x, y + 1, width, item_legend_text(it)) + 3;
 
-  y += 4;
-  if (equipped) {
-    gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, x, y, "Equipped");
-    return;
-  }
-  const Item *worn = &p->equip[it->slot - 1];
-  if (item_empty(worn)) {
-    gfx_text(FONT_SMALL, ST_GREEN, AL_LEFT, x, y, "Upgrade: slot is empty");
-    return;
-  }
-  int diff = item_score(it) - item_score(worn);
-  gfx_text(FONT_SMALL, diff > 0 ? ST_GREEN : diff < 0 ? ST_RED : ST_GREY, AL_LEFT, x, y, "%s",
-           diff > 0 ? "Upgrade" : diff < 0 ? "Downgrade" : "No better, no worse");
-  y += 11;
-  int delta = 0;
-  const char *what = NULL;
-  if (it->slot == SLOT_WEAPON) {
-    delta = (item_weapon_min(it) + item_weapon_max(it)) / 2 - (item_weapon_min(worn) + item_weapon_max(worn)) / 2;
-    what = "Damage";
-  } else if (it->slot == SLOT_ARMOR) {
-    delta = item_armor_base(it) - item_armor_base(worn);
-    what = "Armor";
-  }
-  if (what && delta != 0)
-    gfx_text(FONT_SMALL, delta > 0 ? ST_GREEN : ST_RED, AL_LEFT, x, y, "%s %+d", what, delta);
+  if (equipped) return;
+
+  // Changes against what is worn, two to a row, standing on the panel's foot.
+  StatDiff d[10];
+  int n = stat_diffs(p, it, d);
+  int rows = mini((n + 1) / 2, maxi(0, (int)(PANEL_BOTTOM - 6 - y) / 10));
+  if (rows == 0) return;
+  float top = PANEL_BOTTOM - 6 - rows * 10;
+  if (top - y >= 3) gfx_rect(x, top - 3, x + width, top - 2, IRON);
+  for (int i = 0; i < mini(n, rows * 2); i++)
+    gfx_text(FONT_SMALL, d[i].delta > 0 ? ST_GREEN : ST_RED, AL_LEFT, x + (i & 1) * 72, top + (i / 2) * 10,
+             "%s %+d", d[i].name, d[i].delta);
 }
 
 void ui_inventory_draw(const World *w)
@@ -318,10 +363,11 @@ void ui_inventory_draw(const World *w)
   gfx_text(FONT_BIG, ST_GOLD, AL_LEFT, SAFE_X, SAFE_Y, "Inventory");
   gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, SAFE_R, SAFE_Y + 5, "Level %d    Depth %d", p->level, w->depth + 1);
   gfx_rect(SAFE_X, 36, SAFE_R, 37, RULE);
+  hud_panel(SAFE_X, PANEL_TOP, PANEL_X - 3, PANEL_BOTTOM, IRON);
 
   for (int i = 0; i < EQUIP_SLOTS; i++)
     draw_cell(GRID_X + CELL_PITCH * i, EQUIP_Y, &p->equip[i], inv_row == 0 && inv_col == i, false, false);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, GRID_X + CELL_PITCH * EQUIP_SLOTS + 2, EQUIP_Y + 8, "Worn");
+  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, GRID_X + CELL_PITCH * EQUIP_SLOTS + 1, EQUIP_Y + 8, "Worn");
 
   for (int i = 0; i < BAG_SLOTS; i++) {
     const Item *it = &p->bag[i];
@@ -332,11 +378,12 @@ void ui_inventory_draw(const World *w)
               inv_row == row + 1 && inv_col == col, inv_armed == i, better);
   }
 
-  float y = BAG_Y + CELL_PITCH * BAG_ROWS + 4;
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, y, "Damage %d-%d", s->dmg_min, s->dmg_max);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, y + 11, "Life %d  Armor %d", s->hp_max, s->armor);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, SAFE_X, y + 22, "Crit %d%%  Haste %d%%", s->crit_pct, s->aspd_pct);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, SAFE_X, y + 33, "Move +%d%%  Burn +%d%%", s->move_pct, s->burn_pct);
+  float y = BAG_Y + CELL_PITCH * BAG_ROWS + 2;
+  const float sx = SAFE_X + 5;
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, sx, y, "Damage %d-%d", s->dmg_min, s->dmg_max);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, sx, y + 11, "Life %d Armor %d", s->hp_max, s->armor);
+  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, sx, y + 22, "Crit %d%% Haste %d%%", s->crit_pct, s->aspd_pct);
+  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, sx, y + 33, "Move %d%% Burn %d%%", s->move_pct, s->burn_pct);
 
   draw_details(w);
 
@@ -351,8 +398,9 @@ void ui_inventory_draw(const World *w)
 void ui_death_draw(const World *w, int frames)
 {
   char time[12];
-  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(36, 2, 4, mini(170, frames * 5)));
+  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(20, 1, 3, mini(200, frames * 6)));
   if (frames < 30) return;
+  hud_panel(36, 34, SCREEN_W - 36, 210, RGBA32(132, 38, 34, 255));
   gfx_text(FONT_TITLE, ST_RED, AL_CENTER, CX, 44, "FALLEN");
   gfx_rect(CX - 72, 82, CX + 72, 83, RGBA32(150, 30, 30, 255));
   gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 88, "The tide keeps what it takes");
@@ -366,8 +414,9 @@ void ui_death_draw(const World *w, int frames)
 void ui_victory_draw(const World *w, int frames)
 {
   char time[12], best[12];
-  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(4, 14, 16, mini(190, frames * 5)));
+  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(2, 8, 10, mini(210, frames * 7)));
   if (frames < 30) return;
+  hud_panel(36, SAFE_Y, SCREEN_W - 36, 218, RGBA32(56, 150, 132, 255));
   bool record = w->best_ticks == 0 || w->tick < w->best_ticks;
   clock_text(time, sizeof(time), w->tick);
   clock_text(best, sizeof(best), w->best_ticks);

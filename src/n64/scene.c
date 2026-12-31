@@ -70,6 +70,14 @@ static void shadow(V2 pos, float radius)
   decal(MESH_DISC_SOFT, pos, 0, radius, radius, RGBA32(0, 0, 0, 150));
 }
 
+// Contact shadow under a character: tight and light enough that the floor still
+// reads through it. The boss gets a second, wider skirt so his edge is not hard.
+static void body_shadow(V2 pos, float radius, bool wide)
+{
+  if (wide) decal(MESH_DISC_SOFT, pos, 0, radius * 1.5f, radius * 1.5f, RGBA32(0, 0, 0, 90));
+  decal(MESH_DISC_SOFT, pos, 0, radius * 1.25f, radius * 1.25f, RGBA32(0, 0, 0, wide ? 150 : 200));
+}
+
 // ---- The Ashwarden ------------------------------------------------------------
 
 static void draw_player(const World *w)
@@ -234,7 +242,7 @@ static void draw_player(const World *w)
   else if (p->heal_ticks > 0) tint = RGBA32(120, 255, 120, 70);
   else if (p->state == PS_DEAD) tint = RGBA32(30, 20, 30, (int)(170 * fall));
   rig_draw(RIG_PL, PL_PARTS, &root, ps, tint);
-  shadow(p->pos, 0.62f);
+  body_shadow(p->pos, 0.50f, false);
 }
 
 // ---- Enemies --------------------------------------------------------------------
@@ -254,16 +262,20 @@ V3 scene_enemy_head(const Enemy *e)
 static color_t enemy_tint(const Enemy *e)
 {
   bool big = e->elite || e->type == EN_BOSS;
-  if (e->hit_flash > 2) return RGBA32(255, 238, 205, 130);       // two or three frames of warm white
+  // Elites and the boss keep their cold colours: no warm tint ever reaches them.
+  if (e->type == EN_BOSS) {
+    if (e->hit_flash > 3) return RGBA32(170, 255, 230, 70);       // he is hit constantly: two faint frames
+  } else if (e->hit_flash > 2) {
+    return e->elite ? RGBA32(200, 245, 255, 90) : RGBA32(255, 238, 205, 130);  // two or three frames
+  }
   if (e->state == ES_WINDUP) {                                   // the floor telegraph carries the warning
     float k = (float)e->state_t / (float)maxi(1, enemy_windup_ticks(e));
     int a = (int)(24 + 66 * k * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
-    return RGBA32(255, 130, 40, a);
+    return big ? RGBA32(110, 255, 215, a * 2 / 3) : RGBA32(255, 130, 40, a);
   }
   if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 80);
-  if (e->burn_t > 0) return RGBA32(255, 130, 30, big ? 32 : 64);
-  if (e->type == EN_BOSS && e->phase) return RGBA32(60, 255, 210, 55);
-  if (e->elite) return RGBA32(255, 200, 60, 40);
+  if (e->burn_t > 0 && !big) return RGBA32(255, 130, 30, 48);    // big ones show the flame alone
+  if (e->type == EN_BOSS && e->phase) return RGBA32(30, 255, 200, 35);
   return NO_TINT;
 }
 
@@ -586,12 +598,13 @@ static void draw_enemy(const World *w, const Enemy *e)
   root = xf_mul(root, xf_scale(scale, scale * squash, scale));
   rig_draw(rig, parts, &root, ps, tint);
 
-  if (e->state != ES_SPAWN) shadow(e->pos, enemy_radius(e) * 1.25f);
+  if (e->state != ES_SPAWN)
+    body_shadow(e->pos, enemy_radius(e) * (e->type == EN_BOSS ? 0.80f : 1.05f), e->type == EN_BOSS);
   if (e->type == EN_BOSS && enemy_alive(e))            // his corpse-light spills on the floor
     gfx_light(v3(e->pos.x, 2.6f * scale, e->pos.z), e->phase ? RGBA32(60, 170, 150, 255) : RGBA32(36, 120, 105, 255), 7.5f);
   if (e->elite && enemy_alive(e)) {
     float r = enemy_radius(e) + 0.45f + fm_sinf(time_s * 4.0f) * 0.06f;
-    decal(MESH_RING, e->pos, -time_s, r, r, RGBA32(255, 200, 60, 190));
+    decal(MESH_RING, e->pos, -time_s, r, r, RGBA32(190, 170, 255, 190));   // the elite mark
   }
   if (e->burn_t > 0 && enemy_alive(e)) {
     Xf f = xf_mul(xf_translate(e->pos.x, 0.3f, e->pos.z),
@@ -674,7 +687,7 @@ static void draw_doors(const World *w)
         V2 c = level_tile_center(x, z);
         if (!levelmesh_visible(c, 3.0f)) continue;
         Xf m = xf_mul(xf_translate(c.x, y, c.z), xf_rot_y(along_x ? 0.0f : PI * 0.5f));
-        gfx_draw(PASS_LIT, MESH_GATE, &m, RGBA32(255, 70, 40, 40));
+        gfx_draw(PASS_LIT, MESH_GATE, &m, NO_TINT);
       }
     }
   }
@@ -684,8 +697,9 @@ static void draw_chest(const World *w)
 {
   V2 c = w->level.chest_pos;
   if (!levelmesh_visible(c, 3.0f)) return;
-  color_t tint = w->chest_state == CHEST_LOCKED ? RGBA32(10, 10, 20, 120) : NO_TINT;
-  Xf base = xf_mul(xf_translate(c.x, 0, c.z), xf_mul(xf_rot_y(PI * 0.25f), xf_scale(1.25f, 1.25f, 1.25f)));
+  color_t tint = w->chest_state == CHEST_LOCKED ? RGBA32(10, 10, 20, 70) : NO_TINT;
+  // Turned a little off the camera axis, so one end shows and it reads as a box.
+  Xf base = xf_mul(xf_translate(c.x, 0, c.z), xf_mul(xf_rot_y(PI * 0.12f), xf_scale(1.25f, 1.25f, 1.25f)));
   gfx_draw(PASS_LIT, MESH_CHEST, &base, tint);
   Xf lid = xf_mul(base, xf_mul(xf_translate(0, 0.46f, -0.36f), xf_rot_x(-1.9f * ease(chest_open))));
   gfx_draw(PASS_LIT, MESH_CHEST_LID, &lid, tint);
@@ -723,7 +737,7 @@ static void draw_drops(const World *w)
     float bob = 0.32f + fm_sinf(time_s * 3.0f + i) * 0.08f + hop;
     float spin = time_s * 2.2f + i;
     Xf m = xf_mul(xf_translate(d->pos.x, bob, d->pos.z), xf_mul(xf_rot_y(spin), xf_scale(pop, pop, pop)));
-    shadow(d->pos, 0.3f);
+    shadow(d->pos, d->kind == DROP_ITEM ? 0.55f : 0.3f);
     if (d->kind == DROP_ORB) {
       gfx_draw(PASS_GLOW, MESH_ORB, &m, NO_TINT);
       decal(MESH_DISC_SOFT, d->pos, 0, 0.7f, 0.7f, RGBA32(255, 40, 50, 110));
@@ -734,10 +748,18 @@ static void draw_drops(const World *w)
       color_t rc = scene_rarity_color(d->item.rarity);
       int mesh = d->item.slot == SLOT_WEAPON ? MESH_ITEM_WEAPON
                : d->item.slot == SLOT_ARMOR ? MESH_ITEM_ARMOR : MESH_ITEM_CHARM;
-      Xf tilt = xf_mul(m, xf_mul(xf_rot_z(0.5f), xf_scale(1.15f, 1.15f, 1.15f)));
-      gfx_draw(PASS_LIT, mesh, &tilt, with_alpha(rc, 150));
-      decal(MESH_RING, d->pos, -spin, 0.55f, 0.55f, with_alpha(rc, 200));
-      if (d->item.rarity >= RARITY_MAGIC) {
+      // Loot does not spin: it rocks about a pose that faces the camera, so its
+      // outline never collapses edge-on. Only the higher tiers tint the metal.
+      float rock = fm_sinf(time_s * 1.8f + i);
+      float roll = d->item.slot == SLOT_WEAPON ? 0.75f : 0.0f;
+      Xf face = xf_mul(xf_translate(d->pos.x, bob + 0.2f, d->pos.z), xf_rot_y(PI * 0.25f + rock * 0.4f));
+      face = xf_mul(face, xf_mul(xf_rot_x(-0.6f), xf_rot_z(roll + rock * 0.08f)));
+      face = xf_mul(face, xf_scale(pop, pop, pop));
+      bool special = d->item.rarity >= RARITY_MAGIC;
+      gfx_draw(PASS_LIT, mesh, &face, with_alpha(rc, special ? 100 : 0));
+      decal(MESH_RING, d->pos, -spin, 0.6f, 0.6f, with_alpha(rc, special ? 200 : 100));
+      if (special) {
+        decal(MESH_DISC_SOFT, d->pos, 0, 0.8f, 0.8f, with_alpha(rc, 80));
         float h = d->item.rarity == RARITY_MAGIC ? 1.6f : d->item.rarity == RARITY_RARE ? 2.8f : 4.5f;
         float wd = d->item.rarity == RARITY_LEGENDARY ? 0.55f : 0.32f;
         Xf beam = xf_mul(xf_translate(d->pos.x, 0.05f, d->pos.z), xf_scale(wd, h * pop, wd));

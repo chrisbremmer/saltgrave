@@ -4,6 +4,7 @@
 #define MAT_POOL 512
 #define MAX_DRAWS 384
 #define MAX_LIGHTS 4
+#define CHAR_POINT_LIGHTS 2    // of those, how many also light characters
 
 #define CAM_ELEVATION 0.8378f      // radians above the horizon (48 degrees)
 #define CAM_DISTANCE 16.9f         // metres; with the FOV below, ~7.8 m across the view top to bottom
@@ -269,12 +270,12 @@ void gfx_render_world(void (*draw_level)(void))
 {
   static const uint8_t black[4] = {0, 0, 0, 0xFF};
   // Characters get a warm key from over the camera's left shoulder and a cold
-  // rim from behind, so their outlines lift off the dark floor.
+  // rim from behind and to the right, so their outlines lift off the dark floor.
   static const uint8_t ambient[4] = {92, 86, 104, 0xFF};
   static const uint8_t key[4] = {176, 150, 118, 0xFF};
-  static const uint8_t rim[4] = {70, 104, 138, 0xFF};
+  static const uint8_t rim[4] = {80, 168, 236, 0xFF};
   T3DVec3 key_dir = {{-0.10f, 0.80f, 0.60f}};
-  T3DVec3 rim_dir = {{0.15f, 0.40f, -0.90f}};
+  T3DVec3 rim_dir = {{0.45f, 0.22f, -0.86f}};
   t3d_vec3_norm(&key_dir);
   t3d_vec3_norm(&rim_dir);
 
@@ -307,6 +308,9 @@ void gfx_render_world(void (*draw_level)(void))
 
   // 2. Floor decals: blended, depth-tested but not written.
   set_fog(false);
+  // Multiply mode: the level's additive mode would add full light to every
+  // channel, alpha included, and flatten the decals' soft edges.
+  t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_MUL);
   rdpq_mode_combiner(RDPQ_COMBINER1((SHADE, 0, PRIM, 0), (SHADE, 0, PRIM, 0)));
   rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
   rdpq_mode_zbuf(true, false);
@@ -325,9 +329,16 @@ void gfx_render_world(void (*draw_level)(void))
                                     (PRIM, COMBINED, PRIM_ALPHA, COMBINED), (0, 0, 0, COMBINED)));
   set_fog(true);
   t3d_light_set_ambient(ambient);
-  t3d_light_set_directional(light_n, key, &key_dir);
-  t3d_light_set_directional(light_n + 1, rim, &rim_dir);
-  t3d_light_set_count(light_n + 2);
+  // Per character vertex: the hero's glow (at half strength, so it does not
+  // turn cold enemies tan), one more point light, the key and the rim.
+  int points = light_n < CHAR_POINT_LIGHTS ? light_n : CHAR_POINT_LIGHTS;
+  if (points > 0) {
+    uint8_t glow[4] = {lights[0].color[0] / 2, lights[0].color[1] / 2, lights[0].color[2] / 2, 0};
+    t3d_light_set_point(0, glow, &lights[0].pos, lights[0].size, false);
+  }
+  t3d_light_set_directional(points, key, &key_dir);
+  t3d_light_set_directional(points + 1, rim, &rim_dir);
+  t3d_light_set_count(points + 2);
   t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
   run_lit_pass();
 

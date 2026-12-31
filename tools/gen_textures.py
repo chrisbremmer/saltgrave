@@ -182,12 +182,12 @@ def tex_floor_a(path):
                     v = base + (k - 0.5) * 0.20 + (n2[(y % S) * S + x % S] - 0.5) * 0.12
                     edge = min(x - x0, x1 - 1 - x, y - y0, y1 - 1 - y)
                     if edge == 0:
-                        v = 0.16 + rnd.uniform(-0.04, 0.04)
+                        v = 0.39 + rnd.uniform(-0.03, 0.03)      # soft joints: the grid stays quiet
                     elif edge == 1:
-                        v += 0.10 if (x - x0 == 1 or y - y0 == 1) else -0.11
+                        v += 0.07 if (x - x0 == 1 or y - y0 == 1) else -0.07
                     col = ramp(STONE, v)
                     c.put(x, y, tuple(col[j] * hue[j] for j in range(3)))
-    weather(c, rnd, n1, n2)
+    weather(c, rnd, n1, n2, cracks=3)
     c.save(path)
 
 
@@ -197,7 +197,7 @@ def tex_floor_b(path):
     S = 64
     c = Canvas(S)
     n1, n2 = value_noise(S, S, 16, rnd), value_noise(S, S, 4, rnd)
-    slate = [(0.0, (16, 18, 24)), (0.5, (64, 70, 84)), (1.0, (150, 156, 168))]
+    slate = [(0.0, (16, 18, 24)), (0.5, (82, 86, 100)), (1.0, (166, 170, 180))]
     ochre = [(0.0, (46, 34, 18)), (0.5, (104, 80, 42)), (1.0, (158, 132, 78))]
     for y in range(S):
         for x in range(S):
@@ -207,9 +207,9 @@ def tex_floor_b(path):
             edge = min(lx, 31 - lx, ly, 31 - ly)
             d = abs(lx - 15.5) + abs(ly - 15.5)                     # diamond distance
             if edge == 0:
-                col = ramp(slate, 0.08)
+                col = ramp(slate, 0.28)
             elif edge == 1:
-                col = ramp(slate, v + (0.14 if (lx == 1 or ly == 1) else -0.14))
+                col = ramp(slate, v + (0.09 if (lx == 1 or ly == 1) else -0.09))
             elif 10.0 <= d < 12.5 or d < 2.5 or (edge in (4, 5) and d > 16):
                 col = ramp(ochre, v + 0.12 - (0.25 if k > 0.66 else 0.0))    # worn inlay
             else:
@@ -547,14 +547,33 @@ ICONS = {
 }
 
 
+def epx_rows(rows):
+    """Double an icon, rounding its diagonals (the EPX pixel-art scaler)."""
+    h, w = len(rows), len(rows[0])
+
+    def px(x, y):
+        return rows[min(max(y, 0), h - 1)][min(max(x, 0), w - 1)]
+    out = []
+    for y in range(h):
+        top, bottom = '', ''
+        for x in range(w):
+            p, a, b, c, d = px(x, y), px(x, y - 1), px(x + 1, y), px(x - 1, y), px(x, y + 1)
+            top += a if c == a and c != d and a != b else p
+            top += b if a == b and a != c and b != d else p
+            bottom += c if d == c and d != b and c != a else p
+            bottom += d if b == d and b != a and d != c else p
+        out += [top, bottom]
+    return out
+
+
 def write_icon(path, rows):
     px = []
     for row in rows:
-        assert len(row) == 16, (path, row)
+        assert len(row) in (16, 32), (path, row)
         for ch in row:
             px += {'#': [255, 255, 255, 255], '+': [150, 150, 150, 255],
                    '.': [16, 14, 18, 255], ' ': [0, 0, 0, 0]}[ch]
-    write_png(path, 16, len(rows), px, 4)
+    write_png(path, len(rows[0]), len(rows), px, 4)
 
 
 # ---- Fonts --------------------------------------------------------------------
@@ -725,11 +744,13 @@ def main():
     tex_details(out)
     for name, rows in ICONS.items():
         write_icon(os.path.join(out, name + '.png'), rows)
+    for name in ('icon_weapon', 'icon_armor', 'icon_charm'):     # inventory detail panel
+        write_icon(os.path.join(out, name + '_big.png'), epx_rows(ICONS[name]))
     ascii_all = list(range(32, 127))
     write_font(out, 'font_small', 1, ascii_all)
     write_font(out, 'font_big', 2, ascii_all)
     write_font(out, 'font_title', 4, [32] + list(range(65, 91)), gradient=True)
-    print('gen_textures: wrote 15 textures, %d icons, 3 fonts to %s' % (len(ICONS), out))
+    print('gen_textures: wrote 15 textures, %d icons, 3 fonts to %s' % (len(ICONS) + 3, out))
 
 
 if __name__ == '__main__':
