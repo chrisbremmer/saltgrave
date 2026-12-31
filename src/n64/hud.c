@@ -3,7 +3,6 @@
 #include "hud.h"
 #include "scene.h"
 #include "levelmesh.h"
-#include "savefile.h"
 
 #define BANNER_QUEUE 3
 #define BANNER_TICKS 70
@@ -371,6 +370,4 @@ void hud_draw(const World *w)
   draw_vitals(w);
   draw_slots(w);
   gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, SAFE_R, w->boss_slot >= 0 ? 48 : SAFE_Y, "Depth %d", w->depth + 1);
-  if (savefile_indicator())
-    gfx_text(FONT_SMALL, (pulse / 8) & 1 ? ST_GREY : ST_WHITE, AL_LEFT, SAFE_X, SAFE_Y, "Saving");
 }

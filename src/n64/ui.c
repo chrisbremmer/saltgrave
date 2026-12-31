@@ -131,9 +131,9 @@ void ui_intro_draw(int frames)
 {
   const float x = 36;
   const int width = SCREEN_W - 2 * 36;
-  gfx_text(FONT_BIG, ST_EMBER, AL_LEFT, x, 24, "The Saltgrave");
-  gfx_rect(x, 45, x + width, 46, RULE);
-  float y = 54;
+  gfx_text(FONT_BIG, ST_EMBER, AL_LEFT, x, 30, "The Saltgrave");
+  gfx_rect(x, 51, x + width, 52, RULE);
+  float y = 60;
   y += paragraph(FONT_BIG, ST_WHITE, x, y, width,
                  "The sea took the abbey in one night. Its monks did not drown. "
                  "They wait below, salted and hollow.") + 10;

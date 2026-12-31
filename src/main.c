@@ -337,6 +337,12 @@ static void draw(void)
     else if (state == GS_DEAD) ui_death_draw(&world, state_frames);
     else ui_victory_draw(&world, state_frames);
   }
+  // Saves happen on every kind of screen, so the notice is drawn here.
+  if (savefile_indicator()) {
+    int style = (frame_no / 8) & 1 ? ST_GREY : ST_WHITE;
+    if (state == GS_INVENTORY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, SAFE_B - 11, "Saving");
+    else gfx_text(FONT_SMALL, style, AL_LEFT, SAFE_X, SAFE_Y, "Saving");
+  }
   if (show_perf) draw_perf();
 }
 
