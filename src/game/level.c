@@ -47,10 +47,10 @@ void level_build(Level *L)
   memset(L, 0, sizeof(*L));
   memset(door_at, 0, sizeof(door_at));
 
-  int a = add_room(L, 27, 30, 33, 36, ROOM_FIGHT, 2, "The Sluice");
-  int b = add_room(L, 26, 18, 35, 25, ROOM_FIGHT, 3, "Ossuary Hall");
-  int c = add_room(L, 28, 9, 33, 13, ROOM_TREASURE, 2, "The Reliquary");
-  int d = add_room(L, 11, 17, 21, 26, ROOM_FIGHT, 4, "The Flooded Nave");
+  int a = add_room(L, 27, 30, 33, 36, ROOM_FIGHT, 3, "The Sluice");
+  int b = add_room(L, 26, 18, 35, 25, ROOM_FIGHT, 4, "Ossuary Hall");
+  int c = add_room(L, 28, 9, 33, 13, ROOM_TREASURE, 3, "The Reliquary");
+  int d = add_room(L, 11, 17, 21, 26, ROOM_FIGHT, 5, "The Flooded Nave");
   int e = add_room(L, 10, 2, 21, 12, ROOM_BOSS, 1, "Prior's Chancel");
 
   // Corridors (two tiles wide) and the gates at either end.

@@ -36,7 +36,7 @@ int enemy_windup_ticks(const Enemy *e)
 
 static int enemy_dmg(const World *w, const Enemy *e, int base)
 {
-  return base * (100 + 25 * w->depth) / 100 * (e->elite ? 130 : 100) / 100;
+  return base * (100 + 35 * w->depth) / 100 * (e->elite ? 130 : 100) / 100;
 }
 
 int enemy_spawn(World *w, EnemyType type, V2 pos, bool elite)
@@ -195,9 +195,10 @@ static void spitter_step(World *w, Enemy *e)
       turn_toward(e, to_n, 0.3f);
       V2 move = v2(0, 0);
       float speed = def->speed;
-      if (!sees || dist > 10.0f) {
+      // Hold between 3 and 5.5 m: always on screen with the hero.
+      if (!sees || dist > 5.5f) {
         move = dir;
-      } else if (dist < 4.5f) {
+      } else if (dist < 3.0f) {
         move = v2_scale(to_n, -1.0f);
         // Backed against something: slide sideways instead.
         if (level_solid_at(&w->level, v2_add(e->pos, v2_scale(move, 1.2f))))
@@ -207,7 +208,7 @@ static void spitter_step(World *w, Enemy *e)
         speed *= 0.45f;
         if ((w->tick + (uint32_t)(e - w->enemies) * 37u) % 90u == 0) e->strafe_sign ^= 1;
       }
-      if (sees && dist < 12.0f && e->attack_cd == 0) {
+      if (sees && dist < 6.0f && e->attack_cd == 0) {
         begin_windup(w, e, ATK_SHOT, to_n);
         enemy_move(w, e, v2(0, 0), 0);
       } else if (enemy_move(w, e, move, speed)) {
@@ -259,7 +260,7 @@ static void brute_step(World *w, Enemy *e)
       if (e->attack_cd == 0 && sees && dist < 2.6f) {
         begin_windup(w, e, ATK_MELEE, to_n);
         enemy_move(w, e, v2(0, 0), 0);
-      } else if (e->attack_cd == 0 && sees && dist < 10.0f) {
+      } else if (e->attack_cd == 0 && sees && dist < 6.0f) {
         begin_windup(w, e, ATK_CHARGE, to_n);
         enemy_move(w, e, v2(0, 0), 0);
       } else {

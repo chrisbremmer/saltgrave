@@ -77,4 +77,4 @@ in that room from `scripts/shots.sh` are the reference pictures.
 ## Known gaps against the bar
 
 Kept current by whoever runs an art review. See the latest review notes in
-`docs/ART_REVIEW.md`.
+`docs/REVIEWS.md`.

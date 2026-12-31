@@ -160,7 +160,18 @@ Input bot_think(Bot *b, const World *w)
 
   V2 escape = v2(0, 0);
   bool threat = assess_threat(w, &escape);
-  bool react = threat && rng_chance(&b->rng, b->skill);
+  // One decision per threat, not one per tick: a weak player misses a wind-up
+  // outright and a strong one answers it almost at once. A threat that
+  // lingers (several enemies in turn) is judged again every 20 ticks.
+  if (!threat) {
+    b->threat_ticks = 0;
+    b->reacting = 0;
+  } else {
+    if (b->threat_ticks % 20 == 0) b->reacting = rng_chance(&b->rng, b->skill) ? 1 : 0;
+    if (b->threat_ticks < 250) b->threat_ticks++;
+  }
+  int delay = (100 - b->skill) / 12;                 // ticks before the hands move
+  bool react = threat && b->reacting && b->threat_ticks % 20 > delay;
 
   int target = nearest_enemy(w);
   if (react) {

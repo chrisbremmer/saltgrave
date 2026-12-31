@@ -1,25 +1,25 @@
 #include "world_priv.h"
 
 const EnemyDef ENEMY_DEF[EN_TYPE_COUNT] = {
-  [EN_HUSK]    = {"Brine Husk",          42, 13,   6, 2.9f, 0.50f},
-  [EN_SPITTER] = {"Salt Spitter",        28, 12,   8, 2.5f, 0.45f},
+  [EN_HUSK]    = {"Brine Husk",          42, 17,   6, 2.9f, 0.50f},
+  [EN_SPITTER] = {"Salt Spitter",        28, 15,   8, 2.5f, 0.45f},
   [EN_BRUTE]   = {"Tidebound Brute",    150, 30,  16, 2.0f, 0.80f},
-  [EN_BOSS]    = {"The Drowned Prior", 3000, 34, 120, 1.7f, 1.30f},
+  [EN_BOSS]    = {"The Drowned Prior", 4200, 34, 120, 1.7f, 1.30f},
 };
 
 // Encounter tables, indexed by room (in level_build order) and wave.
 #define NO_ELITE 0xFF
-#define MAX_WAVES 4
+#define MAX_WAVES 5
 typedef struct { uint8_t husk, spitter, brute, elite; } WaveDef;
 static const WaveDef WAVES[5][MAX_WAVES] = {
   // The Sluice: teaches the husk, then the spitter.
-  {{3, 0, 0, NO_ELITE}, {2, 1, 0, NO_ELITE}},
+  {{3, 0, 0, NO_ELITE}, {2, 1, 0, NO_ELITE}, {3, 1, 0, NO_ELITE}},
   // Ossuary Hall: mixed packs, then the first brutes.
-  {{4, 2, 0, NO_ELITE}, {3, 2, 1, NO_ELITE}, {3, 0, 2, NO_ELITE}},
+  {{4, 2, 0, NO_ELITE}, {3, 2, 1, NO_ELITE}, {3, 0, 2, NO_ELITE}, {4, 1, 1, NO_ELITE}},
   // The Reliquary: an elite guards the chest.
-  {{3, 2, 0, NO_ELITE}, {2, 1, 0, EN_HUSK}},
+  {{3, 2, 0, NO_ELITE}, {2, 2, 1, NO_ELITE}, {2, 1, 0, EN_HUSK}},
   // The Flooded Nave: the big fight before the boss.
-  {{5, 2, 0, NO_ELITE}, {0, 3, 2, NO_ELITE}, {4, 2, 1, NO_ELITE}, {4, 2, 0, EN_BRUTE}},
+  {{5, 2, 0, NO_ELITE}, {0, 3, 2, NO_ELITE}, {4, 2, 1, NO_ELITE}, {3, 3, 1, NO_ELITE}, {4, 2, 0, EN_BRUTE}},
   // Prior's Chancel (boss; no table entry needed).
   {{0, 0, 0, NO_ELITE}},
 };
@@ -160,7 +160,7 @@ static void drops_step(World *w)
       p->bag[slot] = d->item;
       ev_push(w, EV_PICKUP, DROP_ITEM, d->item.rarity, slot, d->pos, v2(0, 0));
     } else if (d->kind == DROP_ORB) {
-      player_heal(w, p->stats.hp_max * 18 / 100);
+      player_heal(w, p->stats.hp_max * 13 / 100);
       ev_push(w, EV_PICKUP, DROP_ORB, 0, 0, d->pos, v2(0, 0));
     } else {
       p->potions++;
@@ -397,7 +397,9 @@ static void spawn_wave(World *w, int room_index, int wave)
   ev_push(w, EV_WAVE_SPAWN, room_index, wave, 0, w->player.pos, v2(0, 0));
 
   if (r->kind == ROOM_BOSS) {
-    V2 pos = v2((r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, (r->z0 + 3.5f) * TILE_SIZE);
+    // Close enough to the door that he rises on screen as the hero walks in.
+    float row = fminf(r->z0 + 7.5f, (r->z0 + r->z1 + 1) * 0.5f);
+    V2 pos = v2((r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, row * TILE_SIZE);
     w->boss_slot = enemy_spawn(w, EN_BOSS, pos, false);
     return;
   }

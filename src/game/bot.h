@@ -14,7 +14,9 @@ typedef struct {
   int goal_tx, goal_tz;
   uint32_t tick;
   uint8_t prev_held;
-  uint8_t skill;        // 0-100: chance per tick to react to a threat
+  uint8_t skill;        // 0-100: chance to react to each threat, and how quickly
+  uint8_t threat_ticks; // how long the current threat has been present
+  uint8_t reacting;     // this threat was noticed
   int16_t stuck_ticks;
   int16_t jiggle_ticks;
   V2 jiggle_dir;

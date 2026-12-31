@@ -357,8 +357,8 @@ def tex_water(path):
             u, v = 2 * math.pi * x / S, 2 * math.pi * y / S
             r = (math.sin(u * 2 + math.sin(v) * 1.3) + math.sin(v * 3 + math.cos(u * 2) * 1.1) +
                  math.sin((u + v) * 2))
-            g.set(x, y, 150 + r * 22 + (n[y * S + x] - 0.5) * 40)
-    for _ in range(14):
+            g.set(x, y, 138 + r * 15 + (n[y * S + x] - 0.5) * 18)
+    for _ in range(7):
         x, y = rnd.randrange(S), rnd.randrange(S)
         for i in range(rnd.randrange(2, 5)):
             g.add(x + i, y, 70)

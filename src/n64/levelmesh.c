@@ -302,7 +302,7 @@ static void floor_tile(int x, int z, bool water)
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
   float y = water ? -0.03f : 0.0f;
   float gain = water ? 1.3f : 1.0f;
-  float px = water ? 8.0f : PX;
+  float px = water ? 12.0f : PX;
   // Each texture covers a 2x2 block of tiles, and whole blocks are mirrored at
   // random so the paving does not repeat in an obvious grid.
   uint32_t h = hash2(x >> 1, z >> 1);
@@ -315,7 +315,19 @@ static void floor_tile(int x, int z, bool water)
       float u = ((x & 1) * 2 + i) * px, v = ((z & 1) * 2 + j) * px;
       if (flip_u) u = span - u;
       if (flip_v) v = span - v;
-      g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, gain * floor_ao(vx, vz)), u, v);
+      float g_here = gain * floor_ao(vx, vz);
+      if (water) {
+        // Long ripples, pale where the brine laps at stone and dark in the middle.
+        v *= 0.5f;
+        bool shore = false;
+        for (int dz = -1; dz <= 0; dz++)
+          for (int dx = -1; dx <= 0; dx++) {
+            int tx = x + (i == 0 ? dx : i == 2 ? dx + 1 : 0), tz = z + (j == 0 ? dz : j == 2 ? dz + 1 : 0);
+            shore |= level_tile(lv, tx, tz) != T_WATER;
+          }
+        g_here = shore ? 1.15f : 0.50f;
+      }
+      g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, g_here), u, v);
     }
   }
   for (int j = 0; j < 2; j++)

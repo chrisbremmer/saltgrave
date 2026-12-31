@@ -592,6 +592,18 @@ TEST(test_room_flow)
   CHECK(second);
   CHECK(w->level.doors[0].closed);
   CHECK(world_enemies_alive(w) == 3);
+  // Any further waves arrive the same way.
+  while (w->level.rooms[0].wave < w->level.rooms[0].waves) {
+    step_n(w, none, 25);
+    for (int i = 0; i < MAX_ENEMIES; i++)
+      if (enemy_alive(&w->enemies[i])) kill_enemy_for_test(w, i);
+    for (int i = 0; i < 80 && world_enemies_alive(w) == 0; i++) {
+      world_step(w, &none);
+      CHECK(!saw_event(w, EV_ROOM_CLEAR));
+    }
+    CHECK(world_enemies_alive(w) > 0);
+    CHECK(w->level.doors[0].closed);
+  }
   // Killing the last wave opens the doors and pays out.
   step_n(w, none, 25);
   for (int i = 0; i < MAX_ENEMIES; i++)
@@ -732,6 +744,21 @@ TEST(test_unclaimed_legendary_stays_owed)
   CHECK(out.flags & PROFILE_FLAG_BOSS_LEGEND);
 }
 
+// A careless bot must take clearly more damage than a careful one: if the
+// skill setting stops mattering, the balance simulator stops meaning anything.
+TEST(test_bot_skill_matters)
+{
+  uint32_t taken[2] = {0, 0};
+  const int skills[2] = {90, 10};
+  for (int k = 0; k < 2; k++) {
+    for (int s = 0; s < 6; s++) {
+      run_bot(&g_world, 4000 + s * 53, skills[k], 30 * 60 * 15, NULL);
+      taken[k] += g_world.damage_taken;
+    }
+  }
+  CHECK_MSG(taken[1] > taken[0] * 3 / 2, "careful %lu, careless %lu", (unsigned long)taken[0], (unsigned long)taken[1]);
+}
+
 int main(void)
 {
   RUN(test_rng);
@@ -747,6 +774,7 @@ int main(void)
   RUN(test_full_run);
   RUN(test_death_and_progression);
   RUN(test_unclaimed_legendary_stays_owed);
+  RUN(test_bot_skill_matters);
   printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

@@ -27,9 +27,9 @@ int main(int argc, char **argv)
     p.level = (uint8_t)(1 + depth * 5 > PLAYER_LEVEL_CAP ? PLAYER_LEVEL_CAP : 1 + depth * 5);
     Rng r; rng_seed(&r, 777 + s, 9);
     if (depth > 0) {
-      p.equip[0] = item_roll(&r, 3 * depth + 2, SLOT_WEAPON, RARITY_RARE, 0);
-      p.equip[1] = item_roll(&r, 3 * depth + 2, SLOT_ARMOR, RARITY_RARE, 0);
-      p.equip[2] = item_roll(&r, 3 * depth + 2, SLOT_CHARM, RARITY_RARE, 0);
+      p.equip[0] = item_roll(&r, 2 * depth + 1, SLOT_WEAPON, RARITY_RARE, 0);
+      p.equip[1] = item_roll(&r, 2 * depth + 1, SLOT_ARMOR, RARITY_RARE, 0);
+      p.equip[2] = item_roll(&r, 2 * depth + 1, SLOT_CHARM, RARITY_RARE, 0);
     }
     world_init(&w, &p, 9000 + s * 131);
     bot_init(&bot, 17 + s, skill);

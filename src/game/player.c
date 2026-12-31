@@ -68,7 +68,7 @@ void player_gain_xp(World *w, int xp)
     p->xp -= xp_needed(p->level);
     p->level++;
     player_recompute(w);
-    p->hp = mini(p->stats.hp_max, p->hp + p->stats.hp_max / 2);   // half a heal
+    p->hp = mini(p->stats.hp_max, p->hp + p->stats.hp_max / 4);   // a quarter heal
     ev_push(w, EV_LEVEL_UP, 0, 0, p->level, p->pos, v2(0, 0));
   }
   if (p->level >= PLAYER_LEVEL_CAP) p->xp = 0;
@@ -286,7 +286,7 @@ static void lance_throw(World *w)
     float ang = split ? (i - 1) * 0.26f : 0.0f;   // +-15 degrees
     V2 dir = v2_rot(p->facing, cosf(ang), sinf(ang));
     bool crit;
-    int dmg = player_roll_damage(w, split ? 95 : 160, &crit);
+    int dmg = player_roll_damage(w, split ? 72 : 160, &crit);
     proj_spawn(w, PK_LANCE, true, v2_add(p->pos, v2_scale(dir, 0.8f)),
                v2_scale(dir, 18.0f), dmg, 0.45f, 24, 3);
   }
