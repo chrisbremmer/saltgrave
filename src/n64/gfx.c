@@ -5,11 +5,11 @@
 #define MAX_DRAWS 384
 #define MAX_LIGHTS 4
 
-#define CAM_ELEVATION 0.96f        // radians above the horizon (55 degrees)
-#define CAM_DISTANCE 21.66f        // metres; with the FOV below, ~10 m of floor top to bottom
+#define CAM_ELEVATION 0.8378f      // radians above the horizon (48 degrees)
+#define CAM_DISTANCE 16.9f         // metres; with the FOV below, ~7.8 m across the view top to bottom
 #define CAM_FOV 0.4538f            // 26 degrees
-#define FOG_NEAR 21.0f
-#define FOG_FAR 34.0f
+#define FOG_NEAR 18.0f
+#define FOG_FAR 29.0f
 
 typedef struct {
   uint8_t mesh;
@@ -25,6 +25,7 @@ typedef struct {
 
 static T3DViewport viewport;
 static rspq_block_t *mesh_block[MESH_COUNT];
+static sprite_t *mesh_tex[MTEX_COUNT];
 static T3DMat4FP *mat_pool[FB_COUNT];
 static T3DMat4FP *identity_mat;
 static int mat_used, frame_idx;
@@ -135,6 +136,7 @@ void gfx_init(void)
   t3d_mat4fp_from_srt_euler(identity_mat, (float[3]){1, 1, 1}, (float[3]){0, 0, 0}, (float[3]){0, 0, 0});
 
   build_mesh_blocks();
+  for (int i = 0; i < MTEX_COUNT; i++) mesh_tex[i] = sprite_load(MTEX_FILES[i]);
   load_font(FONT_SMALL, "rom:/font_small.font64");
   load_font(FONT_BIG, "rom:/font_big.font64");
   load_font(FONT_TITLE, "rom:/font_title.font64");
@@ -217,6 +219,34 @@ static void run_pass(DrawPass pass)
   }
 }
 
+// Characters and props, grouped by detail texture so each is uploaded once.
+static void run_lit_pass(void)
+{
+  rdpq_texparms_t parms = {.s.repeats = REPEAT_INFINITE, .t.repeats = REPEAT_INFINITE};
+  uint32_t last = 0;
+  bool have = false;
+  for (int tex = 0; tex < MTEX_COUNT; tex++) {
+    bool loaded = false;
+    for (int i = 0; i < draw_n[PASS_LIT]; i++) {
+      const DrawCmd *d = &draws[PASS_LIT][i];
+      if (MESH_DEFS[d->mesh].tex != tex) continue;
+      if (!loaded) {
+        rdpq_sync_pipe();
+        rdpq_sprite_upload(TILE0, mesh_tex[tex], &parms);
+        loaded = true;
+      }
+      uint32_t packed = color_to_packed32(d->tint);
+      if (!have || packed != last) {
+        rdpq_set_prim_color(d->tint);
+        last = packed;
+        have = true;
+      }
+      t3d_matrix_set(d->mat, true);
+      rspq_block_run(mesh_block[d->mesh]);
+    }
+  }
+}
+
 static void set_fog(bool on)
 {
   if (on) {
@@ -233,10 +263,15 @@ static void set_fog(bool on)
 void gfx_render_world(void (*draw_level)(void))
 {
   static const uint8_t black[4] = {0, 0, 0, 0xFF};
-  static const uint8_t ambient[4] = {96, 92, 110, 0xFF};
-  static const uint8_t key[4] = {120, 108, 92, 0xFF};
-  T3DVec3 key_dir = {{0.35f, 0.85f, 0.55f}};
+  // Characters get a warm key from over the camera's left shoulder and a cold
+  // rim from behind, so their outlines lift off the dark floor.
+  static const uint8_t ambient[4] = {92, 86, 104, 0xFF};
+  static const uint8_t key[4] = {176, 150, 118, 0xFF};
+  static const uint8_t rim[4] = {70, 104, 138, 0xFF};
+  T3DVec3 key_dir = {{-0.10f, 0.80f, 0.60f}};
+  T3DVec3 rim_dir = {{0.15f, 0.40f, -0.90f}};
   t3d_vec3_norm(&key_dir);
+  t3d_vec3_norm(&rim_dir);
 
   rdpq_attach(display_get(), display_get_zbuf());
   t3d_frame_start();
@@ -273,17 +308,20 @@ void gfx_render_world(void (*draw_level)(void))
   t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_MUL);
   rdpq_mode_zbuf(true, true);
   rdpq_mode_blender(0);
-  rdpq_mode_combiner(RDPQ_COMBINER1((PRIM, SHADE, PRIM_ALPHA, SHADE), (0, 0, 0, SHADE)));
+  rdpq_mode_combiner(RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (0, 0, 0, SHADE),
+                                    (PRIM, COMBINED, PRIM_ALPHA, COMBINED), (0, 0, 0, COMBINED)));
   set_fog(true);
   t3d_light_set_ambient(ambient);
   t3d_light_set_directional(light_n, key, &key_dir);
-  t3d_light_set_count(light_n + 1);
-  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_CULL_BACK);
-  run_pass(PASS_LIT);
+  t3d_light_set_directional(light_n + 1, rim, &rim_dir);
+  t3d_light_set_count(light_n + 2);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
+  run_lit_pass();
 
   // 4. Things that glow: unlit and never fogged.
   set_fog(false);
   rdpq_mode_blender(0);
+  rdpq_mode_combiner(RDPQ_COMBINER1((PRIM, SHADE, PRIM_ALPHA, SHADE), (0, 0, 0, SHADE)));
   t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_CULL_BACK | T3D_FLAG_NO_LIGHT);
   run_pass(PASS_GLOW);
 

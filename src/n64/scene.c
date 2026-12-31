@@ -20,6 +20,7 @@ static float time_s;
 
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 static inline float sat(float t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
+static inline float maxf(float a, float b) { return a > b ? a : b; }
 static inline float ease(float t) { t = sat(t); return t * t * (3 - 2 * t); }
 static inline float yaw_of(V2 d) { return atan2f(d.x, d.z); }
 
@@ -45,7 +46,7 @@ static void poses_clear(Pose *p, int n)
 
 static void rig_draw(const RigPart *rig, int n, const Xf *root, const Pose *pose, color_t tint)
 {
-  Xf world[10];
+  Xf world[16];
   for (int i = 0; i < n; i++) {
     const Pose *p = &pose[i];
     Xf local = xf_translate(rig[i].pivot[0] + p->ox, rig[i].pivot[1] + p->oy, rig[i].pivot[2] + p->oz);
@@ -80,42 +81,60 @@ static void draw_player(const World *w)
   float root_y = 0.0f, roll = 0.0f, fall = 0.0f, spin = 0.0f;
   float t = (float)p->state_t;
 
-  // Idle stance: blade held forward and up.
-  ps[PL_ARM_L].rz = -0.14f;
-  ps[PL_ARM_R].rz = 0.14f;
+  // Sign conventions: a limb hangs down its -Y axis, so a negative rx swings it
+  // forward and a positive one back; the blade runs up the sword's +Y axis.
+  // Idle stance: weight settled, blade held forward and up.
+  float breathe = fm_sinf(time_s * 2.2f);
+  ps[PL_ARM_L].rz = -0.16f;
+  ps[PL_ARM_R].rz = 0.16f;
   ps[PL_ARM_R].rx = -0.40f;
-  ps[PL_SWORD].rx = 1.15f;
-  ps[PL_CAPE].rx = 0.10f + fm_sinf(time_s * 2.2f) * 0.03f;
-  ps[PL_TORSO].oy = fm_sinf(time_s * 2.2f) * 0.012f;
+  ps[PL_FOREARM_L].rx = -0.30f;
+  ps[PL_FOREARM_R].rx = -0.55f;
+  ps[PL_SWORD].rx = 1.35f + breathe * 0.03f;
+  ps[PL_CAPE].rx = 0.08f + breathe * 0.03f;
+  ps[PL_TORSO].oy = breathe * 0.012f;
+  ps[PL_HEAD].rx = 0.06f;
 
-  float stride = fm_sinf(p->walk_phase * 4.6f) * walk_blend;
-  ps[PL_LEG_L].rx = stride * 0.8f;
-  ps[PL_LEG_R].rx = -stride * 0.8f;
+  float phase = p->walk_phase * 4.6f;
+  float stride = fm_sinf(phase) * walk_blend, lift = fm_cosf(phase) * walk_blend;
+  ps[PL_LEG_L].rx = stride * 0.85f;
+  ps[PL_LEG_R].rx = -stride * 0.85f;
+  ps[PL_SHIN_L].rx = 0.10f + maxf(0.0f, -lift) * 1.0f;
+  ps[PL_SHIN_R].rx = 0.10f + maxf(0.0f, lift) * 1.0f;
   ps[PL_ARM_L].rx = -stride * 0.6f;
+  ps[PL_FOREARM_L].rx -= walk_blend * 0.35f;
   ps[PL_ARM_R].rx += stride * 0.2f;
   ps[PL_TORSO].rx = 0.16f * walk_blend;
-  ps[PL_TORSO].oy += fabsf(fm_cosf(p->walk_phase * 4.6f)) * 0.05f * walk_blend;
-  ps[PL_CAPE].rx += walk_blend * (0.55f + fm_sinf(time_s * 11.0f) * 0.1f);
+  ps[PL_TORSO].ry = stride * 0.10f;
+  ps[PL_TORSO].oy += fabsf(lift) * 0.05f;
+  ps[PL_CAPE].rx += walk_blend * (0.50f + fm_sinf(time_s * 11.0f) * 0.1f);
 
   switch (p->state) {
     case PS_ATTACK: {
       int wu, ac, rc;
       player_attack_timing(p, &wu, &ac, &rc);
       float k_wu = sat(t / wu), k_ac = sat((t - wu) / ac), k_rc = sat((t - wu - ac) / rc);
-      ps[PL_LEG_L].rx = -0.35f;
-      ps[PL_LEG_R].rx = 0.40f;
+      ps[PL_LEG_L].rx = -0.40f;                          // planted lunge
+      ps[PL_LEG_R].rx = 0.45f;
+      ps[PL_SHIN_L].rx = 0.45f;
+      ps[PL_SHIN_R].rx = 0.25f;
+      ps[PL_SWORD].rx = 2.90f;                           // blade in line with the swing
+      ps[PL_FOREARM_R].rx = -0.25f;
       if (p->combo < 2) {
-        float dir = p->combo == 0 ? 1.0f : -1.0f;       // right-to-left, then back
+        float dir = p->combo == 0 ? 1.0f : -1.0f;        // across, then back
         float twist = lerpf(0.0f, 0.85f, ease(k_wu));
         twist = lerpf(twist, -1.0f, ease(k_ac));
         twist = lerpf(twist, 0.0f, ease(k_rc));
         ps[PL_TORSO].ry = twist * dir;
-        ps[PL_TORSO].rx = 0.18f;
-        ps[PL_ARM_R].rx = -1.45f;
+        ps[PL_TORSO].rx = 0.20f;
+        ps[PL_ARM_R].rx = -1.25f;
+        ps[PL_ARM_R].ry = twist * dir * 0.7f;
         ps[PL_ARM_R].rz = 0.25f * dir;
-        ps[PL_SWORD].rx = 1.50f;
         ps[PL_ARM_L].rx = 0.5f;
-      } else {                                           // overhead finisher
+        ps[PL_ARM_L].rz = -0.45f;
+        ps[PL_FOREARM_L].rx = -0.9f;
+        ps[PL_CAPE].rx = 0.45f;
+      } else {                                           // overhead finisher, both hands
         float raise = lerpf(-0.4f, -3.0f, ease(k_wu));
         raise = lerpf(raise, -0.75f, ease(k_ac));
         raise = lerpf(raise, -0.4f, ease(k_rc));
@@ -123,8 +142,9 @@ static void draw_player(const World *w)
         ps[PL_ARM_L].rx = raise + 0.2f;
         ps[PL_ARM_L].rz = 0.35f;
         ps[PL_ARM_R].rz = -0.2f;
-        ps[PL_SWORD].rx = 1.35f;
+        ps[PL_FOREARM_L].rx = -0.45f;
         ps[PL_TORSO].rx = lerpf(-0.22f, 0.5f, ease(k_ac)) * (1.0f - k_rc);
+        ps[PL_CAPE].rx = 0.2f + 0.7f * k_ac * (1.0f - k_rc);
         root_y = fm_sinf(k_wu * PI) * 0.25f * (1.0f - k_ac);
       }
       break;
@@ -133,8 +153,11 @@ static void draw_player(const World *w)
       yaw = yaw_of(p->dodge_dir);
       roll = (t / 9.0f) * 2.0f * PI;
       ps[PL_TORSO].rx = 0.7f;
+      ps[PL_HEAD].rx = 0.5f;
       ps[PL_LEG_L].rx = ps[PL_LEG_R].rx = -1.3f;
+      ps[PL_SHIN_L].rx = ps[PL_SHIN_R].rx = 1.7f;
       ps[PL_ARM_L].rx = ps[PL_ARM_R].rx = -0.9f;
+      ps[PL_FOREARM_L].rx = ps[PL_FOREARM_R].rx = -1.3f;
       ps[PL_CAPE].rx = 1.0f;
       break;
     case PS_SWEEP:
@@ -145,21 +168,27 @@ static void draw_player(const World *w)
         spin = -ease((t - 4.0f) / 8.0f) * 2.0f * PI;
       }
       ps[PL_ARM_R].rx = 0.0f;
-      ps[PL_ARM_R].rz = 1.45f;
+      ps[PL_ARM_R].rz = 1.45f;                           // arm and blade flung wide
+      ps[PL_FOREARM_R].rx = 0.0f;
       ps[PL_SWORD].rx = 3.0f;
       ps[PL_ARM_L].rz = -1.1f;
-      ps[PL_LEG_L].rx = -0.3f;
-      ps[PL_LEG_R].rx = 0.3f;
+      ps[PL_FOREARM_L].rx = -0.2f;
+      ps[PL_LEG_L].rx = -0.35f;
+      ps[PL_LEG_R].rx = 0.35f;
+      ps[PL_SHIN_L].rx = ps[PL_SHIN_R].rx = 0.5f;
+      ps[PL_CAPE].rx = 1.1f;
       break;
     case PS_LANCE: {
       float k = t < 4 ? t / 4.0f : 1.0f - (t - 4.0f) / 6.0f;
-      ps[PL_ARM_L].rx = -1.6f * ease(k);
+      ps[PL_ARM_L].rx = -1.6f * ease(k);                 // off hand thrown forward
       ps[PL_ARM_L].rz = 0.2f;
+      ps[PL_FOREARM_L].rx = -1.1f * (1.0f - ease(k));
       ps[PL_ARM_R].rx = 0.5f;
       ps[PL_TORSO].ry = -0.5f * ease(k);
       ps[PL_TORSO].rx = 0.2f;
       ps[PL_LEG_L].rx = -0.4f;
       ps[PL_LEG_R].rx = 0.3f;
+      ps[PL_SHIN_L].rx = 0.4f;
       break;
     }
     case PS_STAGGER:
@@ -167,24 +196,30 @@ static void draw_player(const World *w)
       ps[PL_HEAD].rx = -0.3f;
       ps[PL_ARM_L].rz = -0.7f;
       ps[PL_ARM_R].rz = 0.7f;
+      ps[PL_SHIN_L].rx = ps[PL_SHIN_R].rx = 0.4f;
       break;
     case PS_DEAD:
       fall = ease(dead_ticks / 16.0f);
       ps[PL_ARM_L].rz = -0.9f * fall;
       ps[PL_ARM_R].rz = 0.9f * fall;
-      ps[PL_SWORD].rx = 1.15f + fall * 0.6f;
+      ps[PL_SWORD].rx = 1.35f + fall * 0.6f;
+      ps[PL_HEAD].rx = -0.4f * fall;
       break;
     default:
       break;
   }
+  // The hips follow the shoulders a little; the head stays on the target.
+  ps[PL_HIPS].ry = ps[PL_TORSO].ry * 0.3f;
+  ps[PL_HIPS].oy = ps[PL_TORSO].oy;
+  ps[PL_HEAD].ry = -ps[PL_TORSO].ry * 0.6f;
 
-  const float scale = 1.12f;
+  const float scale = 1.08f;
   Xf root = xf_translate(p->pos.x, root_y, p->pos.z);
   root = xf_mul(root, xf_rot_y(yaw + spin));
   if (roll != 0.0f) {
-    root = xf_mul(root, xf_translate(0, 0.62f, 0));
+    root = xf_mul(root, xf_translate(0, 0.75f, 0));
     root = xf_mul(root, xf_rot_x(roll));
-    root = xf_mul(root, xf_translate(0, -0.62f, 0));
+    root = xf_mul(root, xf_translate(0, -0.75f, 0));
     root = xf_mul(root, xf_scale(0.9f, 0.8f, 0.9f));
   }
   if (fall > 0.0f) {
@@ -206,13 +241,13 @@ static void draw_player(const World *w)
 
 static float enemy_scale(const Enemy *e)
 {
-  static const float base[EN_TYPE_COUNT] = {1.05f, 1.2f, 1.05f, 1.3f};
+  static const float base[EN_TYPE_COUNT] = {1.12f, 1.2f, 1.15f, 1.3f};
   return base[e->type] * (e->elite ? 1.25f : 1.0f);
 }
 
 V3 scene_enemy_head(const Enemy *e)
 {
-  static const float height[EN_TYPE_COUNT] = {1.9f, 1.35f, 2.75f, 3.6f};
+  static const float height[EN_TYPE_COUNT] = {1.75f, 1.2f, 2.3f, 3.5f};
   return v3(e->pos.x, height[e->type] * enemy_scale(e), e->pos.z);
 }
 
@@ -233,34 +268,45 @@ static color_t enemy_tint(const Enemy *e)
 
 static void husk_pose(const Enemy *e, Pose *ps, float *body_y)
 {
-  float s = fm_sinf(e->walk_phase * 5.0f);
+  float phase = e->walk_phase * 5.0f;
+  float s = fm_sinf(phase), c = fm_cosf(phase);
   float t = e->state_t;
+  float loll = fm_sinf(time_s * 1.3f + e->pos.x * 3.0f);
   ps[HUSK_LEG_L].rx = s * 0.6f;
   ps[HUSK_LEG_R].rx = -s * 0.6f;
-  ps[HUSK_ARM_L].rx = -0.9f + s * 0.2f;
-  ps[HUSK_ARM_R].rx = -0.9f - s * 0.2f;
-  ps[HUSK_BODY].rx = 0.2f;
-  ps[HUSK_BODY].rz = s * 0.06f;
+  ps[HUSK_SHIN_L].rx = 0.15f + maxf(0.0f, -c) * 0.7f;
+  ps[HUSK_SHIN_R].rx = 0.15f + maxf(0.0f, c) * 0.7f;
+  ps[HUSK_ARM_L].rx = -0.65f + s * 0.2f;                 // arms out, groping
+  ps[HUSK_ARM_R].rx = -0.65f - s * 0.2f;
+  ps[HUSK_ARM_L].rz = -0.12f;
+  ps[HUSK_ARM_R].rz = 0.12f;
+  ps[HUSK_BODY].rx = 0.22f;
+  ps[HUSK_BODY].rz = s * 0.07f;
+  ps[HUSK_HEAD].rz = loll * 0.18f;
+  ps[HUSK_HEAD].rx = 0.10f + loll * 0.05f;
   switch (e->state) {
     case ES_WINDUP: {
       float k = ease(t / 13.0f);
-      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(-0.9f, -2.8f, k);
-      ps[HUSK_BODY].rx = lerpf(0.2f, -0.3f, k);
+      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(-0.65f, -2.3f, k);
+      ps[HUSK_BODY].rx = lerpf(0.22f, -0.3f, k);
+      ps[HUSK_HEAD].rx = -0.35f * k;
       *body_y = -0.08f * k;
       break;
     }
     case ES_ATTACK:
-      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(-2.8f, 0.1f, sat(t / 2.0f));
+      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(-2.3f, -0.1f, sat(t / 2.0f));
       ps[HUSK_BODY].rx = 0.55f;
+      ps[HUSK_HEAD].rx = 0.3f;
       break;
     case ES_RECOVER: {
       float k = ease(t / 14.0f);
-      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(0.1f, -0.9f, k);
-      ps[HUSK_BODY].rx = lerpf(0.55f, 0.2f, k);
+      ps[HUSK_ARM_L].rx = ps[HUSK_ARM_R].rx = lerpf(-0.1f, -0.65f, k);
+      ps[HUSK_BODY].rx = lerpf(0.55f, 0.22f, k);
       break;
     }
     case ES_STAGGER:
       ps[HUSK_BODY].rx = -0.45f;
+      ps[HUSK_HEAD].rx = -0.4f;
       ps[HUSK_ARM_L].rz = -0.9f;
       ps[HUSK_ARM_R].rz = 0.9f;
       break;
@@ -275,12 +321,17 @@ static void spitter_pose(const Enemy *e, Pose *ps, float *body_y)
   float breathe = fm_sinf(time_s * 3.0f + e->walk_phase);
   *body_y = fabsf(fm_sinf(e->walk_phase * 6.0f)) * 0.08f;
   ps[SPIT_SAC].s = 1.0f + 0.08f * breathe;
+  float scuttle = fm_sinf(e->walk_phase * 9.0f) * 0.45f;
+  ps[SPIT_LEG_FL].ry = ps[SPIT_LEG_BR].ry = scuttle;
+  ps[SPIT_LEG_FR].ry = ps[SPIT_LEG_BL].ry = -scuttle;
+  ps[SPIT_BODY].rz = scuttle * 0.08f;
   switch (e->state) {
     case ES_WINDUP: {
       float k = ease(t / 17.0f);
       ps[SPIT_SAC].s = 1.0f + 0.9f * k;
       ps[SPIT_SNOUT].rx = -0.35f * k;
-      ps[SPIT_BODY].rx = -0.15f * k;
+      ps[SPIT_BODY].rx = -0.22f * k;
+      ps[SPIT_BODY].rz = fm_sinf(time_s * 38.0f) * 0.03f * k;
       break;
     }
     case ES_ATTACK:
@@ -311,6 +362,8 @@ static void brute_pose(const Enemy *e, Pose *ps, float *body_y)
   ps[BRUTE_ARM_R].rz = 0.18f;
   ps[BRUTE_TORSO].rx = 0.12f;
   ps[BRUTE_TORSO].rz = s * 0.05f;
+  ps[BRUTE_FOREARM_L].rx = ps[BRUTE_FOREARM_R].rx = -0.40f;
+  ps[BRUTE_HEAD].rx = 0.12f;
   *body_y = fabsf(fm_cosf(e->walk_phase * 2.6f)) * 0.05f;
   switch (e->state) {
     case ES_WINDUP:
@@ -325,12 +378,14 @@ static void brute_pose(const Enemy *e, Pose *ps, float *body_y)
         float k = ease(t / 15.0f);
         ps[BRUTE_ARM_R].rx = -2.5f * k;
         ps[BRUTE_ARM_R].rz = 0.5f * k;
+        ps[BRUTE_FOREARM_R].rx = -0.4f - 0.7f * k;
         ps[BRUTE_TORSO].ry = 0.7f * k;
       }
       break;
     case ES_ATTACK: {
       float k = sat(t / 3.0f);
       ps[BRUTE_ARM_R].rx = lerpf(-2.5f, -0.6f, k);
+      ps[BRUTE_FOREARM_R].rx = lerpf(-1.1f, -0.05f, k);
       ps[BRUTE_ARM_R].rz = lerpf(0.5f, -0.6f, k);
       ps[BRUTE_TORSO].ry = lerpf(0.7f, -0.8f, k);
       ps[BRUTE_TORSO].rx = 0.35f;
@@ -350,6 +405,7 @@ static void brute_pose(const Enemy *e, Pose *ps, float *body_y)
       ps[BRUTE_TORSO].rz = fm_sinf(time_s * 5.0f) * 0.12f;
       ps[BRUTE_HEAD].rx = 0.4f;
       ps[BRUTE_ARM_L].rx = ps[BRUTE_ARM_R].rx = -0.3f;
+      ps[BRUTE_FOREARM_L].rx = ps[BRUTE_FOREARM_R].rx = -0.1f;
       *body_y = -0.2f;
       break;
     case ES_RECOVER:
@@ -370,8 +426,11 @@ static void prior_pose(const Enemy *e, Pose *ps, float *body_y)
   ps[PRIOR_ROBE].rx = 0.06f;
   ps[PRIOR_ARM_L].rz = -0.25f;
   ps[PRIOR_ARM_R].rz = 0.2f;
-  ps[PRIOR_ARM_R].rx = -0.7f;        // staff held out front
-  ps[PRIOR_STAFF].rx = 0.7f;
+  ps[PRIOR_ARM_R].rx = -0.7f;        // crozier held out front
+  ps[PRIOR_FOREARM_R].rx = -0.6f;
+  ps[PRIOR_FOREARM_L].rx = -0.45f + sway * 0.08f;
+  ps[PRIOR_ORB].s = 1.0f + (e->phase ? 0.35f : 0.12f) * fm_sinf(time_s * 7.0f);
+  float staff_swing = 0.0f;         // 0 = held upright, 1 = swung in line with the arm
   ps[PRIOR_HEAD].rx = 0.1f + sway * 0.03f;
   float wk = ease(t / (float)maxi(1, enemy_windup_ticks(e)));
   switch (e->state) {
@@ -381,6 +440,7 @@ static void prior_pose(const Enemy *e, Pose *ps, float *body_y)
           ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -2.6f, wk);
           ps[PRIOR_ARM_R].rz = 0.9f * wk;
           ps[PRIOR_TORSO].ry = 0.8f * wk;
+          staff_swing = wk;
           break;
         case ATK_SLAM:
           ps[PRIOR_ARM_L].rx = ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -2.9f, wk);
@@ -409,6 +469,8 @@ static void prior_pose(const Enemy *e, Pose *ps, float *body_y)
           ps[PRIOR_ARM_R].rz = lerpf(0.9f, -0.7f, k);
           ps[PRIOR_TORSO].ry = lerpf(0.8f, -0.9f, k);
           ps[PRIOR_TORSO].rx = 0.3f;
+          ps[PRIOR_FOREARM_R].rx = -0.1f;
+          staff_swing = 1.0f;
           break;
         case ATK_SLAM:
           ps[PRIOR_ARM_L].rx = ps[PRIOR_ARM_R].rx = lerpf(-2.9f, -0.2f, k);
@@ -429,10 +491,13 @@ static void prior_pose(const Enemy *e, Pose *ps, float *body_y)
     }
     case ES_STAGGER:
       ps[PRIOR_TORSO].rx = -0.3f;
+      ps[PRIOR_HEAD].rx = -0.3f;
       break;
     default:
       break;
   }
+  float upright = -(ps[PRIOR_ARM_R].rx + ps[PRIOR_FOREARM_R].rx);
+  ps[PRIOR_STAFF].rx = lerpf(upright, 2.75f, staff_swing);
 }
 
 static void telegraph(const World *w, const Enemy *e)
@@ -504,7 +569,7 @@ static void draw_enemy(const World *w, const Enemy *e)
     if (e->type == EN_BOSS) y = fm_sinf(time_s * 50.0f) * 0.06f - k * 1.2f;
   }
 
-  Pose ps[10];
+  Pose ps[16];
   const RigPart *rig;
   int parts;
   switch (e->type) {

@@ -52,8 +52,9 @@ $(ASSETS)/.audio: tools/gen_audio.py
 
 build/fs.stamp: $(ASSETS)/.textures $(ASSETS)/.audio
 	@rm -rf $(FS) && mkdir -p $(FS)
-	$(N64_MKSPRITE) -f I4 -o $(FS) $(ASSETS)/floor.png $(ASSETS)/wall.png $(ASSETS)/water.png
-	$(N64_MKSPRITE) -f RGBA16 -o $(FS) $(wildcard $(ASSETS)/icon_*.png) $(ASSETS)/icon_*.png
+	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/trim.png
+	$(N64_MKSPRITE) -f I4 -o $(FS) $(ASSETS)/water.png $(ASSETS)/tx_*.png
+	$(N64_MKSPRITE) -f RGBA16 -o $(FS) $(ASSETS)/icon_*.png
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_small.fnt
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_big.fnt
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_title.fnt
