@@ -3,6 +3,35 @@
 Findings from the three reviewer agents, newest review first. Each finding is
 marked with what was done about it.
 
+## Review 2 (2026-12-31, frame set `pass4`, art critic only)
+
+Verdict: **partly** meets the art bible. Empty rooms are a large step up (smooth
+surfaces, warm and cold light, readable shadow). Combat frames are about halfway
+to the target scene: effects are still flat, the boss room is dim and
+monochrome, props are placeholders and panels are undesigned.
+
+Against the twelve findings of review 1: 1 fixed; 2, 3, 4, 5, 6, 7, 8 and 10
+partly fixed; 9 (water), 11 (props) and 12 (menus) not fixed.
+
+Regressions it found, and what was done:
+
+- Water showed hard steps between tiles. Fixed in `pass5`: the texture now wraps
+  exactly on tile boundaries and the shoreline fade is a smooth distance.
+- Brighter stones with near-black mortar make a loud grid. Open.
+- Stone courses break along diagonal lines in rooms 1 and 4. Open; check in motion.
+
+Other defects noted: red boss name in phase two, damage numbers clumping, HUD
+bars over enemies, loot reading as white blobs. All open.
+
+Next changes, in its ranked order:
+
+1. Telegraphs and effects: transparent outer edge, bright inner rim, a shape that grows with the wind-up; soft glows instead of opaque discs.
+2. Chancel and room-centre light: braziers round the boss arena, warm and teal pools, calmer mortar, floor variants and a medallion per room.
+3. Boss and character separation: teal robe for the Prior, no warm tint on him or elites, a cool rim light, smaller softer boss shadow, bright visor on the hero.
+4. Walls that hide the hero: lower or fade camera-side blocks; a light lip on every cap.
+5. Water: foam strip, stone lip, sharper ripple highlights.
+6. Props and panels: iron gate, banded chest, flatter rubble; one shared frame for inventory, banners and end screens.
+
 ## Review 1 (2026-12-31, frame set `baseline`)
 
 Addressed after the statuses below were written (same day, frame sets `pass2` to `pass4`):

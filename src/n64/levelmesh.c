@@ -302,7 +302,7 @@ static void floor_tile(int x, int z, bool water)
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
   float y = water ? -0.03f : 0.0f;
   float gain = water ? 1.3f : 1.0f;
-  float px = water ? 12.0f : PX;
+  float px = water ? 8.0f : PX;
   // Each texture covers a 2x2 block of tiles, and whole blocks are mirrored at
   // random so the paving does not repeat in an obvious grid.
   uint32_t h = hash2(x >> 1, z >> 1);
@@ -318,14 +318,21 @@ static void floor_tile(int x, int z, bool water)
       float g_here = gain * floor_ao(vx, vz);
       if (water) {
         // Long ripples, pale where the brine laps at stone and dark in the middle.
-        v *= 0.5f;
-        bool shore = false;
-        for (int dz = -1; dz <= 0; dz++)
-          for (int dx = -1; dx <= 0; dx++) {
-            int tx = x + (i == 0 ? dx : i == 2 ? dx + 1 : 0), tz = z + (j == 0 ? dz : j == 2 ? dz + 1 : 0);
-            shore |= level_tile(lv, tx, tz) != T_WATER;
+        // The 32-texel texture repeats every two tiles across and every four along,
+        // so it has to wrap exactly on those boundaries.
+        v = ((z & 3) * 2 + j) * (px * 0.5f);
+        // Distance to the nearest stone, so the fade is the same from every
+        // tile that shares this vertex and has no steps along tile edges.
+        float d = 4.0f;
+        for (int tz = z - 2; tz <= z + 2; tz++)
+          for (int tx = x - 2; tx <= x + 2; tx++) {
+            if (level_tile(lv, tx, tz) == T_WATER) continue;
+            float ex = fmaxf(fmaxf(tx * TILE_SIZE - vx, vx - (tx + 1) * TILE_SIZE), 0.0f);
+            float ez = fmaxf(fmaxf(tz * TILE_SIZE - vz, vz - (tz + 1) * TILE_SIZE), 0.0f);
+            d = fminf(d, sqrtf(ex * ex + ez * ez));
           }
-        g_here = shore ? 1.15f : 0.50f;
+        float t = fminf(d / 3.0f, 1.0f);
+        g_here = 1.10f - 0.62f * t * (2.0f - t);
       }
       g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, g_here), u, v);
     }

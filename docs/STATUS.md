@@ -68,7 +68,7 @@ unknown until someone plays it.
 | ROM size | 1,310,720 bytes (1.25 MB of the 16 MB target) |
 | Heap in use, peak | 1,436 KB in 4 MB mode (3,309 KB available); 1,457 KB in 8 MB mode |
 | Frame rate | 30 fps in most samples; 6 of 58 two-second samples below 29.5, lowest 25.1 |
-| CPU time per frame | 23 ms mean, 30 ms worst sample |
+| Frame time outside the render call | 23 ms mean, 30 ms worst sample. This includes the wait for the display, so it is not CPU load; the log now splits rules, scene, render, sound and wait |
 | Triangles per frame | Up to 6,149 in the 4 MB run; 7,291 seen once at depth 2 |
 | Enemies alive at once | Up to 7 |
 | Worst single frame | About 0.72 s when a new run builds its level |
@@ -78,6 +78,7 @@ exceeded in the largest fights.
 
 ## Known issues
 
+- The art does not yet meet `docs/ART_BIBLE.md`; the latest review in `docs/REVIEWS.md` says "partly".
 - Frame rate dips in the busiest fights and the boss room, in the emulator.
 - A hitch of about 0.7 s when a run starts.
 - The font is a dot-matrix face; a designed typeface is still to come.

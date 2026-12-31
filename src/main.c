@@ -51,6 +51,10 @@ static bool show_perf;
 // Frame timing, in milliseconds. "cpu" is the game's own work: everything in a
 // frame except the render call, which also waits for the display.
 static float frame_ms, cpu_ms;
+// Where the frame goes: rules, building the scene, the render call, sound, and
+// the end-of-frame wait for the display.
+enum { PT_SIM, PT_DRAW, PT_RENDER, PT_SOUND, PT_END, PT_COUNT };
+static float part_ms[PT_COUNT];
 static uint64_t render_ticks;
 #if AUTOPLAY
 static float perf_sum, perf_max, perf_cpu_sum;
@@ -388,7 +392,10 @@ static void update(float dt)
 
 static void draw_perf(void)
 {
-  gfx_rect(SAFE_X - 2, 28, SAFE_X + 150, 62, RGBA32(0, 0, 0, 150));
+  gfx_rect(SAFE_X - 2, 28, SAFE_X + 170, 72, RGBA32(0, 0, 0, 150));
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f draw %.1f rdr %.1f snd %.1f end %.1f",
+           (double)part_ms[PT_SIM], (double)part_ms[PT_DRAW], (double)part_ms[PT_RENDER],
+           (double)part_ms[PT_SOUND], (double)part_ms[PT_END]);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 30, "%.1f fps  %.1f ms  cpu %.1f",
            (double)display_get_fps(), (double)frame_ms, (double)cpu_ms);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 40, "tris %d  draws %d", gfx_tri_count(), gfx_draw_count());
@@ -452,6 +459,8 @@ static void draw(void)
 #if AUTOPLAY
 static void perf_frame(void)
 {
+  static float part_sum[PT_COUNT];
+  for (int i = 0; i < PT_COUNT; i++) part_sum[i] += part_ms[i];
   perf_sum += frame_ms;
   perf_cpu_sum += cpu_ms;
   perf_max = fmaxf(perf_max, frame_ms);
@@ -460,10 +469,13 @@ static void perf_frame(void)
   if (TICKS_TO_US(now - perf_since) < PERF_LOG_SECONDS * 1000000ull) return;
   int room = level_room_at(&world.level, world.player.pos, 0.0f);
   debugf("PERF fps=%.1f frame_ms_avg=%.2f frame_ms_max=%.2f tris=%d draws=%d enemies=%d heap_used_kb=%d "
-         "room=%d state=%s cpu_ms_avg=%.2f\n",
+         "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f draw_ms=%.2f render_ms=%.2f sound_ms=%.2f end_ms=%.2f\n",
          (double)display_get_fps(), (double)(perf_sum / perf_frames), (double)perf_max, gfx_tri_count(),
          gfx_draw_count(), world_enemies_alive(&world), heap_used_kb(), room, STATE_NAME[state],
-         (double)(perf_cpu_sum / perf_frames));
+         (double)(perf_cpu_sum / perf_frames), (double)(part_sum[PT_SIM] / perf_frames),
+         (double)(part_sum[PT_DRAW] / perf_frames), (double)(part_sum[PT_RENDER] / perf_frames),
+         (double)(part_sum[PT_SOUND] / perf_frames), (double)(part_sum[PT_END] / perf_frames));
+  for (int i = 0; i < PT_COUNT; i++) part_sum[i] = 0;
   perf_sum = perf_max = perf_cpu_sum = 0;
   perf_frames = 0;
   perf_since = now;
@@ -509,10 +521,14 @@ int main(void)
     state_frames++;
 
     input_poll();
+    uint64_t t_a = get_ticks();
     update(dt);
+    uint64_t t_b = get_ticks();
     draw();
+    uint64_t t_c = get_ticks();
     sound_frame();
     savefile_frame();
+    uint64_t t_d = get_ticks();
 
 #if SHOTS
     if (shot_pending) {
@@ -527,6 +543,11 @@ int main(void)
     uint64_t now = get_ticks();
     frame_ms = TICKS_TO_US(now - frame_start) / 1000.0f;
     cpu_ms = TICKS_TO_US(now - frame_start - render_ticks) / 1000.0f;
+    part_ms[PT_SIM] = TICKS_TO_US(t_b - t_a) / 1000.0f;
+    part_ms[PT_DRAW] = TICKS_TO_US(t_c - t_b - render_ticks) / 1000.0f;
+    part_ms[PT_RENDER] = TICKS_TO_US(render_ticks) / 1000.0f;
+    part_ms[PT_SOUND] = TICKS_TO_US(t_d - t_c) / 1000.0f;
+    part_ms[PT_END] = TICKS_TO_US(now - t_d) / 1000.0f;
     frame_start = now;
 #if AUTOPLAY
     perf_frame();
