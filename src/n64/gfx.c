@@ -1,0 +1,390 @@
+#include "gfx.h"
+#include <stdarg.h>
+
+#define MAT_POOL 512
+#define MAX_DRAWS 384
+#define MAX_LIGHTS 4
+
+#define CAM_ELEVATION 0.96f        // radians above the horizon (55 degrees)
+#define CAM_DISTANCE 21.66f        // metres; with the FOV below, ~10 m of floor top to bottom
+#define CAM_FOV 0.4538f            // 26 degrees
+#define FOG_NEAR 21.0f
+#define FOG_FAR 34.0f
+
+typedef struct {
+  uint8_t mesh;
+  T3DMat4FP *mat;
+  color_t tint;
+} DrawCmd;
+
+typedef struct {
+  T3DVec3 pos;
+  uint8_t color[4];
+  float size;
+} Light;
+
+static T3DViewport viewport;
+static rspq_block_t *mesh_block[MESH_COUNT];
+static T3DMat4FP *mat_pool[FB_COUNT];
+static T3DMat4FP *identity_mat;
+static int mat_used, frame_idx;
+static DrawCmd draws[PASS_COUNT][MAX_DRAWS];
+static int draw_n[PASS_COUNT];
+static Light lights[MAX_LIGHTS];
+static int light_n;
+static int stat_draws, stat_tris, cur_tris;
+static rdpq_font_t *fonts[4];
+
+static const color_t STYLE_COLORS[ST_COUNT] = {
+  [ST_WHITE]  = {0xF0, 0xEC, 0xE0, 0xFF},
+  [ST_GREY]   = {0xA8, 0xA4, 0x9C, 0xFF},
+  [ST_GOLD]   = {0xE8, 0xC0, 0x58, 0xFF},
+  [ST_RED]    = {0xF0, 0x40, 0x38, 0xFF},
+  [ST_EMBER]  = {0xFF, 0x90, 0x30, 0xFF},
+  [ST_MAGIC]  = {0x70, 0xA0, 0xFF, 0xFF},
+  [ST_RARE]   = {0xF8, 0xE0, 0x50, 0xFF},
+  [ST_LEGEND] = {0xFF, 0x78, 0x20, 0xFF},
+  [ST_GREEN]  = {0x70, 0xE0, 0x70, 0xFF},
+  [ST_TEAL]   = {0x60, 0xE8, 0xD0, 0xFF},
+  [ST_DIM]    = {0x68, 0x64, 0x60, 0xFF},
+};
+
+// ---- Transforms -------------------------------------------------------------
+
+Xf xf_identity(void) { return (Xf){{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}}; }
+Xf xf_translate(float x, float y, float z) { Xf m = xf_identity(); m.t = v3(x, y, z); return m; }
+Xf xf_scale(float sx, float sy, float sz) { return (Xf){{sx, 0, 0}, {0, sy, 0}, {0, 0, sz}, {0, 0, 0}}; }
+
+Xf xf_rot_x(float a)
+{
+  float c = fm_cosf(a), s = fm_sinf(a);
+  return (Xf){{1, 0, 0}, {0, c, s}, {0, -s, c}, {0, 0, 0}};
+}
+
+Xf xf_rot_y(float a)
+{
+  float c = fm_cosf(a), s = fm_sinf(a);
+  return (Xf){{c, 0, -s}, {0, 1, 0}, {s, 0, c}, {0, 0, 0}};
+}
+
+Xf xf_rot_z(float a)
+{
+  float c = fm_cosf(a), s = fm_sinf(a);
+  return (Xf){{c, s, 0}, {-s, c, 0}, {0, 0, 1}, {0, 0, 0}};
+}
+
+static inline V3 xf_dir(const Xf *m, V3 v)
+{
+  return v3(m->x.x * v.x + m->y.x * v.y + m->z.x * v.z,
+            m->x.y * v.x + m->y.y * v.y + m->z.y * v.z,
+            m->x.z * v.x + m->y.z * v.y + m->z.z * v.z);
+}
+
+V3 xf_point(const Xf *m, V3 p)
+{
+  V3 r = xf_dir(m, p);
+  return v3(r.x + m->t.x, r.y + m->t.y, r.z + m->t.z);
+}
+
+Xf xf_mul(Xf a, Xf b)
+{
+  Xf r;
+  r.x = xf_dir(&a, b.x);
+  r.y = xf_dir(&a, b.y);
+  r.z = xf_dir(&a, b.z);
+  r.t = xf_point(&a, b.t);
+  return r;
+}
+
+// ---- Setup ------------------------------------------------------------------
+
+static void build_mesh_blocks(void)
+{
+  for (int m = 0; m < MESH_COUNT; m++) {
+    const MeshDef *def = &MESH_DEFS[m];
+    rspq_block_begin();
+    for (int b = 0; b < def->batch_count; b++) {
+      const MeshBatch *batch = &def->batches[b];
+      t3d_vert_load(batch->verts, 0, batch->vert_count);
+      for (int t = 0; t < batch->tri_count; t++)
+        t3d_tri_draw(batch->tris[t * 3], batch->tris[t * 3 + 1], batch->tris[t * 3 + 2]);
+      t3d_tri_sync();
+    }
+    mesh_block[m] = rspq_block_end();
+  }
+}
+
+static void load_font(int id, const char *path)
+{
+  fonts[id] = rdpq_font_load(path);
+  for (int s = 0; s < ST_COUNT; s++)
+    rdpq_font_style(fonts[id], s, &(rdpq_fontstyle_t){.color = STYLE_COLORS[s]});
+  rdpq_text_register_font(id, fonts[id]);
+}
+
+void gfx_init(void)
+{
+  display_init(RESOLUTION_320x240, DEPTH_16_BPP, FB_COUNT, GAMMA_NONE, FILTERS_RESAMPLE);
+  rdpq_init();
+  t3d_init((T3DInitParams){});
+  viewport = t3d_viewport_create_buffered(FB_COUNT);
+
+  for (int i = 0; i < FB_COUNT; i++)
+    mat_pool[i] = malloc_uncached(sizeof(T3DMat4FP) * MAT_POOL);
+  identity_mat = malloc_uncached(sizeof(T3DMat4FP));
+  t3d_mat4fp_from_srt_euler(identity_mat, (float[3]){1, 1, 1}, (float[3]){0, 0, 0}, (float[3]){0, 0, 0});
+
+  build_mesh_blocks();
+  load_font(FONT_SMALL, "rom:/font_small.font64");
+  load_font(FONT_BIG, "rom:/font_big.font64");
+  load_font(FONT_TITLE, "rom:/font_title.font64");
+}
+
+// ---- Frame collection ---------------------------------------------------------
+
+void gfx_begin(void)
+{
+  frame_idx = (frame_idx + 1) % FB_COUNT;
+  mat_used = 0;
+  light_n = 0;
+  cur_tris = 0;
+  for (int p = 0; p < PASS_COUNT; p++) draw_n[p] = 0;
+}
+
+void gfx_draw(DrawPass pass, int mesh, const Xf *xf, color_t tint)
+{
+  if (draw_n[pass] >= MAX_DRAWS || mat_used >= MAT_POOL) return;
+  const float ms = WORLD_SCALE / 64.0f;     // mesh units -> world units
+  T3DMat4 m = {{
+    {xf->x.x * ms, xf->x.y * ms, xf->x.z * ms, 0},
+    {xf->y.x * ms, xf->y.y * ms, xf->y.z * ms, 0},
+    {xf->z.x * ms, xf->z.y * ms, xf->z.z * ms, 0},
+    {xf->t.x * WORLD_SCALE, xf->t.y * WORLD_SCALE, xf->t.z * WORLD_SCALE, 1},
+  }};
+  T3DMat4FP *fp = &mat_pool[frame_idx][mat_used++];
+  t3d_mat4_to_fixed(fp, &m);
+  draws[pass][draw_n[pass]++] = (DrawCmd){(uint8_t)mesh, fp, tint};
+  cur_tris += MESH_DEFS[mesh].tri_count;
+}
+
+void gfx_light(V3 pos, color_t color, float radius)
+{
+  if (light_n >= MAX_LIGHTS) return;
+  lights[light_n++] = (Light){
+    .pos = {{pos.x * WORLD_SCALE, pos.y * WORLD_SCALE, pos.z * WORLD_SCALE}},
+    .color = {color.r, color.g, color.b, 0},
+    .size = radius * WORLD_SCALE,
+  };
+}
+
+void gfx_camera(V3 target, float zoom)
+{
+  float d = CAM_DISTANCE * zoom;
+  float h = fm_cosf(CAM_ELEVATION) * d * 0.70711f;
+  T3DVec3 tgt = {{target.x * WORLD_SCALE, target.y * WORLD_SCALE, target.z * WORLD_SCALE}};
+  T3DVec3 eye = {{tgt.v[0] + h * WORLD_SCALE, tgt.v[1] + fm_sinf(CAM_ELEVATION) * d * WORLD_SCALE,
+                  tgt.v[2] + h * WORLD_SCALE}};
+  t3d_viewport_set_projection(&viewport, CAM_FOV, 6.0f * WORLD_SCALE, 60.0f * WORLD_SCALE);
+  t3d_viewport_look_at(&viewport, &eye, &tgt, &(T3DVec3){{0, 1, 0}});
+}
+
+bool gfx_project(V3 world, float *sx, float *sy)
+{
+  T3DVec3 in = {{world.x * WORLD_SCALE, world.y * WORLD_SCALE, world.z * WORLD_SCALE}};
+  T3DVec3 out = {{-1000, -1000, 0}};
+  t3d_viewport_calc_viewspace_pos(&viewport, &out, &in);
+  *sx = out.v[0];
+  *sy = out.v[1];
+  return out.v[2] > 0.0f && out.v[2] < 1.0f;
+}
+
+// ---- Rendering ---------------------------------------------------------------
+
+static void run_pass(DrawPass pass)
+{
+  uint32_t last = 0;
+  bool have = false;
+  for (int i = 0; i < draw_n[pass]; i++) {
+    const DrawCmd *d = &draws[pass][i];
+    uint32_t packed = color_to_packed32(d->tint);
+    if (!have || packed != last) {
+      rdpq_set_prim_color(d->tint);
+      last = packed;
+      have = true;
+    }
+    t3d_matrix_set(d->mat, true);
+    rspq_block_run(mesh_block[d->mesh]);
+  }
+}
+
+static void set_fog(bool on)
+{
+  if (on) {
+    rdpq_mode_fog(RDPQ_FOG_STANDARD);
+    rdpq_set_fog_color(RGBA32(2, 2, 5, 0xFF));
+    t3d_fog_set_range(FOG_NEAR * WORLD_SCALE, FOG_FAR * WORLD_SCALE);
+    t3d_fog_set_enabled(true);
+  } else {
+    rdpq_mode_fog(0);
+    t3d_fog_set_enabled(false);
+  }
+}
+
+void gfx_render_world(void (*draw_level)(void))
+{
+  static const uint8_t black[4] = {0, 0, 0, 0xFF};
+  static const uint8_t ambient[4] = {96, 92, 110, 0xFF};
+  static const uint8_t key[4] = {120, 108, 92, 0xFF};
+  T3DVec3 key_dir = {{0.35f, 0.85f, 0.55f}};
+  t3d_vec3_norm(&key_dir);
+
+  rdpq_attach(display_get(), display_get_zbuf());
+  t3d_frame_start();
+  t3d_viewport_attach(&viewport);
+  t3d_screen_clear_color(RGBA32(2, 2, 5, 0xFF));
+  t3d_screen_clear_depth();
+
+  // 1. The level: baked torchlight in the vertex colours, with the hero's
+  //    glow and any spell flashes added on top.
+  t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_ADD);
+  rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
+  set_fog(true);
+  t3d_light_set_ambient(black);
+  for (int i = 0; i < light_n; i++)
+    t3d_light_set_point(i, lights[i].color, &lights[i].pos, lights[i].size, false);
+  t3d_light_set_count(light_n);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
+  t3d_matrix_push_pos(1);
+  t3d_matrix_set(identity_mat, true);
+  if (draw_level) draw_level();
+
+  // 2. Floor decals: blended, depth-tested but not written.
+  set_fog(false);
+  rdpq_mode_combiner(RDPQ_COMBINER1((SHADE, 0, PRIM, 0), (SHADE, 0, PRIM, 0)));
+  rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+  rdpq_mode_zbuf(true, false);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT);
+  t3d_state_set_depth_offset(-0x30);
+  run_pass(PASS_DECAL);
+  t3d_state_set_depth_offset(0);
+
+  // 3. Characters and props: lit, and pulled toward the tint colour by its alpha
+  //    (hit flashes, telegraph pulses, elite auras).
+  t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_MUL);
+  rdpq_mode_zbuf(true, true);
+  rdpq_mode_blender(0);
+  rdpq_mode_combiner(RDPQ_COMBINER1((PRIM, SHADE, PRIM_ALPHA, SHADE), (0, 0, 0, SHADE)));
+  set_fog(true);
+  t3d_light_set_ambient(ambient);
+  t3d_light_set_directional(light_n, key, &key_dir);
+  t3d_light_set_count(light_n + 1);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_CULL_BACK);
+  run_pass(PASS_LIT);
+
+  // 4. Things that glow: unlit and never fogged.
+  set_fog(false);
+  rdpq_mode_blender(0);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_CULL_BACK | T3D_FLAG_NO_LIGHT);
+  run_pass(PASS_GLOW);
+
+  // 5. Blended effects.
+  rdpq_mode_combiner(RDPQ_COMBINER1((SHADE, 0, PRIM, 0), (SHADE, 0, PRIM, 0)));
+  rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+  rdpq_mode_zbuf(true, false);
+  t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_NO_LIGHT);
+  run_pass(PASS_ALPHA);
+
+  t3d_matrix_pop(1);
+  rdpq_sync_pipe();
+
+  stat_draws = draw_n[PASS_DECAL] + draw_n[PASS_LIT] + draw_n[PASS_GLOW] + draw_n[PASS_ALPHA];
+  stat_tris = cur_tris;
+}
+
+void gfx_render_blank(color_t color)
+{
+  rdpq_attach(display_get(), display_get_zbuf());
+  rdpq_clear(color);
+  stat_draws = 0;
+  stat_tris = 0;
+}
+
+void gfx_end(void)
+{
+  rdpq_detach_show();
+}
+
+int gfx_draw_count(void) { return stat_draws; }
+int gfx_tri_count(void) { return stat_tris; }
+void gfx_add_tris(int n) { cur_tris += n; }
+
+// ---- 2D ----------------------------------------------------------------------
+
+int gfx_font_height(int font)
+{
+  return font == FONT_SMALL ? 10 : font == FONT_BIG ? 18 : 34;
+}
+
+static int font_ascent(int font)
+{
+  return font == FONT_SMALL ? 8 : font == FONT_BIG ? 15 : 29;
+}
+
+void gfx_text(int font, int style, int align, float x, float y, const char *fmt, ...)
+{
+  char buf[160];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  rdpq_textparms_t parms = {.style_id = (int16_t)style, .disable_aa_fix = true};
+  float px = x;
+  rdpq_set_mode_standard();
+  if (align == AL_CENTER) {
+    parms.align = ALIGN_CENTER;
+    parms.width = 640;
+    px = x - 320;
+  } else if (align == AL_RIGHT) {
+    parms.align = ALIGN_RIGHT;
+    parms.width = 640;
+    px = x - 640;
+  }
+  rdpq_text_print(&parms, font, px, y + font_ascent(font), buf);
+}
+
+int gfx_text_box(int font, int style, float x, float y, int width, const char *text)
+{
+  rdpq_textparms_t parms = {.style_id = (int16_t)style, .width = (int16_t)width,
+                            .wrap = WRAP_WORD, .disable_aa_fix = true};
+  rdpq_textmetrics_t m = rdpq_text_print(&parms, font, x, y + font_ascent(font), text);
+  return m.nlines;
+}
+
+void gfx_rect(float x0, float y0, float x1, float y1, color_t c)
+{
+  rdpq_set_mode_standard();
+  rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+  rdpq_mode_blender(c.a < 255 ? RDPQ_BLENDER_MULTIPLY : 0);
+  rdpq_set_prim_color(c);
+  rdpq_fill_rectangle(x0, y0, x1, y1);
+}
+
+void gfx_frame_rect(float x0, float y0, float x1, float y1, color_t c)
+{
+  gfx_rect(x0, y0, x1, y0 + 1, c);
+  gfx_rect(x0, y1 - 1, x1, y1, c);
+  gfx_rect(x0, y0 + 1, x0 + 1, y1 - 1, c);
+  gfx_rect(x1 - 1, y0 + 1, x1, y1 - 1, c);
+}
+
+void gfx_sprite(sprite_t *s, float x, float y, color_t tint)
+{
+  rdpq_set_mode_standard();
+  rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_blender(tint.a < 255 ? RDPQ_BLENDER_MULTIPLY : 0);
+  rdpq_set_prim_color(tint);
+  rdpq_sprite_blit(s, x, y, NULL);
+}
+
+color_t gfx_style_color(int style) { return STYLE_COLORS[style]; }

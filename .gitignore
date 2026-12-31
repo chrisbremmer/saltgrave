@@ -6,3 +6,5 @@ __pycache__/
 /emu/saves/
 /emu/*.log
 /emu/settings.bml
+/emu/screenshots/
+/emu/ares.pid
