@@ -22,6 +22,7 @@ in the ares emulator.
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
+| `scripts/shots.sh --motion LABEL` | Eight consecutive frames of each move (21 strips) into `shots/LABEL/`, for judging animation and effect timing (4 minutes) |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
 | `python3 tools/preview.py OUT.png [RIG...]` | Software render of the character rigs (needs Pillow) |
@@ -43,7 +44,8 @@ functions, returns a patch, and one integrator merges, builds and captures.
 
 1. Change one thing.
 2. Rules change: run the host tests. Presentation change: run `scripts/shots.sh`
-   and compare against the previous label. Look at the pictures before claiming
+   and compare against the previous label. For poses, effects and anything
+   that moves, also run `scripts/shots.sh --motion`. Look at the pictures before claiming
    an improvement.
 3. Build all three ROMs with zero warnings (`-Werror` is on).
 4. Commit and push to `origin main`. Small verified steps.

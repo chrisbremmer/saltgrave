@@ -78,9 +78,11 @@ static bool legendary_shown;
 #define SHOT_SEED 0x5A17u
 #define TOUR_FRAMES 6              // frames spent on each stop of the room tour
 #define SHOT_EVERY 200             // ticks between gameplay shots
+#define MOTION (SHOTS == 2)        // dump bursts of consecutive frames instead of the tour
 static char shot_name[40];
 static bool shot_pending, shots_done, inv_shot_done, boss_shot_done;
 static int shot_no, shot_run, boss_ticks;
+static int shot_x, shot_y, shot_w, shot_h;      // window to dump; shot_w = 0 is the whole frame
 
 __attribute__((format(printf, 1, 2)))
 static void shot(const char *fmt, ...)
@@ -94,7 +96,7 @@ static void shot(const char *fmt, ...)
   shot_pending = true;
 }
 
-static int tour_stops(void) { return world.level.room_count * 2; }
+static int tour_stops(void) { return MOTION ? 0 : world.level.room_count * 2; }
 
 // Each room is seen twice: its far corner, where the tall walls meet, and its middle.
 static V3 tour_focus(int stop)
@@ -103,6 +105,89 @@ static V3 tour_focus(int stop)
   float x = stop % 2 ? (r->x0 + r->x1 + 1) * 0.5f : r->x0 + 2.2f;
   float z = stop % 2 ? (r->z0 + r->z1 + 1) * 0.5f : r->z0 + 2.2f;
   return v3(x * TILE_SIZE, 0.9f, z * TILE_SIZE);
+}
+#endif
+
+#if SHOTS
+// ---- Motion bursts (SHOTS=2) ------------------------------------------------------
+// Stills cannot show whether a move reads. In this mode the same fixed run is
+// played and, the first time each move happens, a short run of frames is dumped
+// from a window that follows whoever is doing it. tools/shots.py lays each
+// burst out as one strip, in time order.
+#define BURST_FRAMES 8
+#define BURST_W 176
+#define BURST_H 144
+enum { M_CUT1, M_CUT2, M_CUT3, M_SWEEP, M_LANCE, M_DODGE, M_HURT, M_HERO_DIE,
+       M_SPAWN, M_HUSK_STRIKE, M_HUSK_DIE, M_SPIT_SHOT, M_SPIT_DIE, M_BRUTE_SWIPE, M_BRUTE_CHARGE, M_BRUTE_DIE,
+       M_BOSS_RISE, M_BOSS_CLEAVE, M_BOSS_SLAM, M_BOSS_VOLLEY, M_BOSS_SUMMON, M_BOSS_DIE, M_COUNT };
+static const char *const M_NAME[M_COUNT] = {
+  "hero-cut1", "hero-cut2", "hero-cut3", "hero-sweep", "hero-lance", "hero-dodge", "hero-hurt", "hero-die",
+  "enemy-spawn", "husk-strike", "husk-die", "spitter-shot", "spitter-die", "brute-swipe", "brute-charge", "brute-die",
+  "boss-rise", "boss-cleave", "boss-slam", "boss-volley", "boss-summon", "boss-die"};
+static bool m_done[M_COUNT];
+static int m_cur = -1, m_frame, m_step, m_wait, m_slot;   // m_slot: enemy slot followed, -1 the hero
+
+static void motion_start(int which, int slot, int step)
+{
+  if (m_cur >= 0 || m_done[which]) return;
+  m_done[which] = true;
+  m_cur = which;
+  m_slot = slot;
+  m_step = step < 1 ? 1 : step;
+  m_frame = m_wait = 0;
+}
+
+// Called once a tick, after the rules have run.
+static void motion_watch(void)
+{
+  const Player *p = &world.player;
+  if (m_cur < 0 && (state == GS_PLAY || state == GS_DEAD || state == GS_VICTORY)) {
+    if (p->state == PS_ATTACK && p->state_t <= 1) motion_start(M_CUT1 + (p->combo > 2 ? 2 : p->combo), -1, 2);
+    if (p->state == PS_SWEEP && p->state_t <= 1) motion_start(M_SWEEP, -1, 3);
+    if (p->state == PS_LANCE && p->state_t <= 1) motion_start(M_LANCE, -1, 2);
+    if (p->state == PS_DODGE && p->state_t <= 1) motion_start(M_DODGE, -1, 2);
+    if (p->state == PS_DEAD && p->state_t <= 1) motion_start(M_HERO_DIE, -1, 5);
+    if (p->hurt_flash > 0 && p->state != PS_DEAD && p->state != PS_DODGE) motion_start(M_HURT, -1, 1);
+    for (int i = 0; i < MAX_ENEMIES && m_cur < 0; i++) {
+      const Enemy *e = &world.enemies[i];
+      if (e->state == ES_NONE || e->state_t > 1) continue;
+      float dx = e->pos.x - p->pos.x, dz = e->pos.z - p->pos.z;
+      if (dx * dx + dz * dz > 7.0f * 7.0f) continue;          // off screen: wait for a nearer one
+      bool boss = e->type == EN_BOSS;
+      if (e->state == ES_SPAWN) motion_start(boss ? M_BOSS_RISE : M_SPAWN, i, boss ? 8 : 3);
+      else if (e->state == ES_DYING)
+        motion_start(boss ? M_BOSS_DIE : e->type == EN_HUSK ? M_HUSK_DIE : e->type == EN_SPITTER ? M_SPIT_DIE : M_BRUTE_DIE,
+                     i, boss ? 8 : 3);
+      else if (e->state == ES_WINDUP) {
+        int span = enemy_windup_ticks(e) + 12;              // the wind-up, the strike and the recovery
+        int which = boss ? (e->attack == ATK_SLAM ? M_BOSS_SLAM : e->attack == ATK_VOLLEY ? M_BOSS_VOLLEY
+                            : e->attack == ATK_SUMMON ? M_BOSS_SUMMON : M_BOSS_CLEAVE)
+                  : e->type == EN_HUSK ? M_HUSK_STRIKE : e->type == EN_SPITTER ? M_SPIT_SHOT
+                  : e->attack == ATK_CHARGE ? M_BRUTE_CHARGE : M_BRUTE_SWIPE;
+        if (which == M_BRUTE_CHARGE) span += 14;
+        motion_start(which, i, (span + BURST_FRAMES - 1) / BURST_FRAMES);
+      }
+    }
+  }
+  if (m_cur < 0 || shot_pending) return;
+  if (m_wait > 0) { m_wait--; return; }
+  // The window follows its subject; draw() has not run for this tick yet, so the
+  // camera of the last frame is used, which is at most a pixel or two behind.
+  V2 at = m_slot < 0 ? p->pos : world.enemies[m_slot].pos;
+  float sx = SCREEN_W / 2, sy = SCREEN_H / 2;
+  gfx_project(v3(at.x, 0.9f, at.z), &sx, &sy);
+  shot_x = (int)sx - BURST_W / 2;
+  shot_y = (int)sy - BURST_H / 2 - 8;
+  if (shot_x < 0) shot_x = 0;
+  if (shot_y < 0) shot_y = 0;
+  if (shot_x > SCREEN_W - BURST_W) shot_x = SCREEN_W - BURST_W;
+  if (shot_y > SCREEN_H - BURST_H) shot_y = SCREEN_H - BURST_H;
+  shot_w = BURST_W;
+  shot_h = BURST_H;
+  snprintf(shot_name, sizeof(shot_name), "m-%s-%d", M_NAME[m_cur], m_frame);
+  shot_pending = true;
+  m_wait = m_step - 1;
+  if (++m_frame >= BURST_FRAMES) m_cur = -1;
 }
 #endif
 
@@ -250,7 +335,10 @@ static void sim_tick(void)
   anim_time += TICK_DT;
 
 #if SHOTS
-  if (state == GS_PLAY && shot_run == 0) {
+  if (MOTION) {
+    motion_watch();
+    if (state == GS_PLAY && shot_run == 1 && world.tick >= 240 && world.player.hp > 1) world.player.hp = 1;
+  } else if (state == GS_PLAY && shot_run == 0) {
     if (world.tick % SHOT_EVERY == SHOT_EVERY / 2) shot("play-t%04lu", (unsigned long)world.tick);
     if (!boss_shot_done && world.boss_slot >= 0 && ++boss_ticks == 75) {
       boss_shot_done = true;
@@ -325,7 +413,7 @@ static void update(float dt)
           int stop = state_frames / TOUR_FRAMES - 1;
           shot("room%d-%s", stop / 2 + 1, stop % 2 ? "middle" : "corner");
         }
-      } else if (state_frames == tour_stops() * TOUR_FRAMES + 30) {
+      } else if (state_frames == tour_stops() * TOUR_FRAMES + 30 && !MOTION) {
         shot("title");
       } else if (state_frames >= tour_stops() * TOUR_FRAMES + 40) {
         title_choice(TITLE_NEW);
@@ -339,7 +427,7 @@ static void update(float dt)
 
     case GS_INTRO:
 #if SHOTS
-      if (state_frames == 45) shot("intro");
+      if (state_frames == 45 && !MOTION) shot("intro");
 #endif
 #if AUTOPLAY
       if (state_frames >= AUTO_TITLE_FRAMES) start_run();
@@ -358,7 +446,7 @@ static void update(float dt)
 
     case GS_INVENTORY:
 #if SHOTS
-      if (state_frames == 30 && !inv_shot_done) {
+      if (state_frames == 30 && !inv_shot_done && !MOTION) {
         inv_shot_done = true;
         shot("inventory");
       }
@@ -374,7 +462,7 @@ static void update(float dt)
     case GS_VICTORY:
       simulate(dt);                          // keeps the death and exit animations moving
 #if SHOTS
-      if (state_frames == 100) shot(state == GS_DEAD ? "death" : "victory");
+      if (state_frames == 100 && !MOTION) shot(state == GS_DEAD ? "death" : "victory");
       if (state_frames == 104 && shot_run == 0) {
         shot_run = 1;                        // one more run, to see the death screen
         start_run();
@@ -548,7 +636,7 @@ int main(void)
 #if SHOTS
     if (shot_pending) {
       shot_pending = false;
-      gfx_end_capture(shot_name);
+      gfx_end_capture(shot_name, shot_x, shot_y, shot_w, shot_h);
     } else
 #endif
     gfx_end();

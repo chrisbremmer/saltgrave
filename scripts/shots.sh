@@ -2,6 +2,9 @@
 # One command from source to a set of screenshots of the whole game.
 #
 #   scripts/shots.sh [label]     -> shots/<label>/NN-name.png, sheet-N.png, index.txt
+#   scripts/shots.sh --motion [label]
+#                                -> shots/<label>/motion-<move>.png: eight consecutive frames
+#                                   of each move, to judge animation and effect timing
 #   scripts/shots.sh --compare before after
 #                                -> shots/before-vs-after/compare-N.png
 #
@@ -16,12 +19,14 @@ if [[ "${1:-}" == "--compare" ]]; then
   exec python3 "$ROOT/tools/shots.py" --compare "$ROOT/shots/$2" "$ROOT/shots/$3" "$ROOT/shots/$2-vs-$3"
 fi
 
+MODE=1; ROM=saltgrave-shots
+if [[ "${1:-}" == "--motion" ]]; then MODE=2; ROM=saltgrave-motion; shift; fi
 LABEL="${1:-latest}"
 LOG="$ROOT/emu/shots.log"
-"$ROOT/build.sh" SHOTS=1 >/dev/null
+"$ROOT/build.sh" SHOTS=$MODE >/dev/null
 mkdir -p "$ROOT/emu"; rm -f "$LOG"
 
-"$ROOT/scripts/run-ares.sh" --mute --log "$LOG" "$ROOT/saltgrave-shots.z64" &
+"$ROOT/scripts/run-ares.sh" --mute --log "$LOG" "$ROOT/$ROM.z64" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT
 

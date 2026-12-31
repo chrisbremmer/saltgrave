@@ -4,10 +4,16 @@
 #   ./build.sh AUTOPLAY=1    -> saltgrave-autoplay.z64 (plays itself, logs performance)
 #   ./build.sh SHOTS=1       -> saltgrave-shots.z64 (plays a fixed run and dumps frames;
 #                               use scripts/shots.sh, which also builds the sheets)
+#   ./build.sh SHOTS=2       -> saltgrave-motion.z64 (the same run, dumping short bursts of
+#                               consecutive frames of each move; scripts/shots.sh --motion)
 AUTOPLAY ?= 0
 SHOTS ?= 0
 
-ifeq ($(SHOTS),1)
+ifeq ($(SHOTS),2)
+override AUTOPLAY := 1
+BUILD_DIR = build/motion
+ROM       = saltgrave-motion
+else ifeq ($(SHOTS),1)
 override AUTOPLAY := 1
 BUILD_DIR = build/shots
 ROM       = saltgrave-shots

@@ -70,7 +70,7 @@ void gfx_end(void);
 #if SHOTS
 // Like gfx_end(), but first writes the finished frame to the debug log as
 // base64 text between "SHOT begin <name>" and "SHOT end" lines.
-void gfx_end_capture(const char *name);
+void gfx_end_capture(const char *name, int x0, int y0, int w, int h);   // w = 0: the whole frame
 #endif
 
 int gfx_draw_count(void);

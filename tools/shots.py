@@ -2,6 +2,7 @@
 """Turn the frames a SHOTS=1 ROM writes to the debug log into pictures.
 
     python3 tools/shots.py LOG OUT_DIR             one PNG per frame + numbered sheets
+                                                   (a SHOTS=2 log gives one strip per move)
     python3 tools/shots.py --compare DIR_A DIR_B OUT_DIR
                                                    before | after sheets, matched by name
 
@@ -109,6 +110,23 @@ def sheet(tiles, cols, labels):
         stamp(canvas, cx + 4, cy + 4, labels[i])
     return tw * cols, th * lines, [bytes(r) for r in canvas]
 
+def main_motion(frames, out):
+    """Frames named m-<move>-<n>: one strip per move, in time order, 4 across."""
+    moves, order = {}, []
+    for name, rows in frames:
+        move = name[2:name.rindex("-")]
+        if move not in moves: moves[move] = []; order.append(move)
+        moves[move].append(upscale2(rows))
+    index = []
+    for move in order:
+        tiles = moves[move]
+        w, h, rows = sheet(tiles, 4, [str(i + 1) for i in range(len(tiles))])
+        fname = "motion-%s.png" % move
+        png_write(os.path.join(out, fname), w, h, rows)
+        index.append("%s: %d frames" % (fname, len(tiles)))
+    open(os.path.join(out, "index.txt"), "w").write("\n".join(index) + "\n")
+    print("%d moves, %d frames -> %s" % (len(order), len(frames), out))
+
 def main_extract(log, out):
     os.makedirs(out, exist_ok=True)
     for old in os.listdir(out):
@@ -116,6 +134,8 @@ def main_extract(log, out):
     frames = parse_log(log)
     if not frames:
         sys.exit("no frames found in %s" % log)
+    if all(name.startswith("m-") for name, _ in frames):
+        return main_motion(frames, out)
     big, index = [], []
     for name, rows in frames:
         up = upscale2(rows)

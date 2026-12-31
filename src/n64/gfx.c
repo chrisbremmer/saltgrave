@@ -414,17 +414,18 @@ void gfx_end(void)
 }
 
 #if SHOTS
-void gfx_end_capture(const char *name)
+void gfx_end_capture(const char *name, int x0, int y0, int w, int h)
 {
   static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   gfx_overlay_end();
   rdpq_detach_wait();                        // the RDP has finished drawing into cur_fb
   const surface_t *fb = cur_fb;
-  debugf("SHOT begin %s %d %d\n", name, fb->width, fb->height);
+  if (w <= 0 || h <= 0) { x0 = y0 = 0; w = fb->width; h = fb->height; }   // the whole frame
+  debugf("SHOT begin %s %d %d\n", name, w, h);
   char line[448];
-  for (int y = 0; y < fb->height; y++) {
-    const uint8_t *row = (const uint8_t *)UncachedAddr(fb->buffer) + y * fb->stride;
-    int bytes = fb->width * 2;
+  for (int y = y0; y < y0 + h; y++) {
+    const uint8_t *row = (const uint8_t *)UncachedAddr(fb->buffer) + y * fb->stride + x0 * 2;
+    int bytes = w * 2;
     for (int half = 0; half < 2; half++) {   // half a row per line keeps lines short
       const uint8_t *p = row + half * (bytes / 2);
       int n = bytes / 2, o = 0;
