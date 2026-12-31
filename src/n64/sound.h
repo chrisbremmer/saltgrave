@@ -22,5 +22,8 @@ void sound_play(SfxId id);                           // centred, for menus
 void sound_event(const World *w, const Event *e);    // positional, from the simulation
 void sound_music(MusicTrack track);                  // cross-fades to the track
 void sound_frame(void);                              // once per displayed frame
+// Keep audio buffers filled during a long blocking load. Call often (under
+// 100 ms apart), and never while an rspq block is being recorded.
+void sound_pump(void);
 
 #endif

@@ -35,7 +35,9 @@ in the ares emulator.
 | `tools/` | Generators for meshes, textures, fonts and audio | Standard-library Python; run inside the build |
 | `tests/` | Host tests and the balance simulator | |
 
-Two writers must never work in the same one of these areas at once.
+Two writers must never work in the same one of these areas at once. When work
+is fanned out, each writer gets a private copy of the tree and a named list of
+functions, returns a patch, and one integrator merges, builds and captures.
 
 ## Working loop
 
@@ -65,13 +67,18 @@ continuously, and never more than three agents at once without asking the user.
 - `t3d_frame_start()` already turns on bilinear filtering, anti-aliasing and
   dithering. Blocky textures mean too many texels per pixel, not a missing
   filter: keep stone at `PX 16` or below in `levelmesh.c`.
+- Tiny3D's lighting mode carries over between passes. In additive mode every
+  channel gets full light added, alpha included, so blended meshes lose their
+  per-vertex transparency: set `T3D_LIGHTING_MODE_MUL` before any blended pass.
 - Fog together with anti-aliasing forces the slower two-cycle pipeline. The
   level is drawn without fog for that reason; only characters use it.
 - Call `t3d_matrix_push_pos(1)` once, then `t3d_matrix_set(mat, true)` per object.
 - One `t3d_vert_load` takes at most 70 vertices.
 - Text needs `rdpq_set_mode_standard()` first; `gfx_text` does this itself.
 - Meshes are authored at 64 units per metre and drawn at 16 (`WORLD_SCALE`).
-- The camera looks toward (+x, +z): screen-up on the floor is (-1, -1), screen-right is (1, -1).
+- The camera's eye sits at (+x, +z) of its target and looks toward (-x, -z):
+  screen-up on the floor is (-1, -1), screen-right is (1, -1). Walls on the
+  +x and +z sides of a room are the ones between the camera and the hero.
 - ares writes save files to disk about every 30 seconds; killing it sooner
   loses the latest save and looks like a save bug.
 - `shots/` frames are the raw framebuffer. The console's video filter

@@ -8,7 +8,6 @@ three-reviewer checkpoint and a build you can play.
 - Approve the art target (`docs/ART_BIBLE.md`) from the Ossuary Hall frames.
 - Remaining review findings in `docs/REVIEWS.md`: hero readability from
   behind, walls that hide the hero, prop quality, framed menus, end screens.
-- A designed typeface to replace the dot-matrix font.
 - First human playtests with a controller: run length, dodge feel, readability.
 - First run on the MiSTer: `docs/MISTER.md`.
 

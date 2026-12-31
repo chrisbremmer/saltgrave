@@ -276,14 +276,15 @@ static void draw_boss(const World *w)
                           : RGBA32(40, 170, 150, 255);
   color_t accent = b->phase ? RGBA32(110, 200 + (int)(55 * beat), 185 + (int)(50 * beat), 255)
                             : RGBA32(36, 92, 86, 255);
-  plate(52, 32, 268, 48, RGBA32(8, 8, 12, 200), accent);
-  gfx_text(FONT_BIG, b->phase ? ST_WHITE : ST_TEAL, AL_CENTER, SCREEN_W / 2, SAFE_Y, "%s", ENEMY_DEF[EN_BOSS].name);
-  bar(60, 37, 200, 6, b->hp / hp_max, boss_lag / hp_max, fill);
-  gfx_rect(160, 37, 161, 43, RGBA32(10, 8, 12, 255));    // the half-way mark where the Prior turns
+  // Kept to one short line and a thin bar: he stands under it for the whole fight.
+  plate(52, 26, 268, 38, RGBA32(8, 8, 12, 200), accent);
+  gfx_text(FONT_SMALL, b->phase ? ST_WHITE : ST_TEAL, AL_CENTER, SCREEN_W / 2, SAFE_Y, "%s", ENEMY_DEF[EN_BOSS].name);
+  bar(60, 30, 200, 4, b->hp / hp_max, boss_lag / hp_max, fill);
+  gfx_rect(160, 30, 161, 34, RGBA32(10, 8, 12, 255));    // the half-way mark where the Prior turns
   if (b->phase) {
-    float half = hud_text_width(FONT_BIG, ENEMY_DEF[EN_BOSS].name) * 0.5f + 9;
+    float half = hud_text_width(FONT_SMALL, ENEMY_DEF[EN_BOSS].name) * 0.5f + 9;
     for (int side = -1; side <= 1; side += 2) {
-      float x = SCREEN_W / 2 + side * half, y = SAFE_Y + 8;
+      float x = SCREEN_W / 2 + side * half, y = SAFE_Y + 4;
       gfx_rect(x - 1, y - 4, x + 1, y + 4, accent);
       gfx_rect(x - 2, y - 2, x + 2, y + 2, accent);
       gfx_rect(x - 4, y - 1, x + 4, y + 1, accent);
@@ -353,7 +354,7 @@ static void draw_banner(void)
   bool faint = banner_age < 2 || banner_age > life - 6;
   float half = fmaxf(hud_text_width(FONT_BIG, b->title), hud_text_width(FONT_SMALL, b->sub)) * 0.5f + 12;
   half = fminf(half + 4, (SAFE_R - SAFE_X) * 0.5f);
-  float y = boss_lag > 0 ? 54 : 20;         // a strip at the top, clear of the fight
+  float y = boss_lag > 0 ? 46 : 20;         // a strip at the top, clear of the fight
   float y1 = y + (b->sub[0] ? 35 : 23);
   if (faint) gfx_rect(160 - half, y - 4, 160 + half, y1, RGBA32(6, 5, 9, 80));   // arriving or leaving
   else plate(160 - half, y - 4, 160 + half, y1, RGBA32(9, 8, 13, 176), gfx_style_color(b->style));

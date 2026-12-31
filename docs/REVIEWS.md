@@ -3,6 +3,65 @@
 Findings from the three reviewer agents, newest review first. Each finding is
 marked with what was done about it.
 
+## Review 3 (2026-12-31, frame set `pass6`, art critic and hardware reviewer)
+
+Both reviewers judged commit `81389c4` (frame set `pass6`) while five writers
+were working on the next pass. The statuses below say what the merged result
+(`pass9`) did about each finding. **No reviewer has judged `pass9` yet.**
+
+### Art critic
+
+Verdict: **partly** meets the art bible. Its judgement, not a measurement: about
+two thirds of the way to a first-party late-era N64 game in quiet rooms, and
+half to 60% in combat. Against review 2's six changes: effects partly, boss
+room light partly, boss and character separation mostly done, walls partly,
+water not fixed, props and panels mostly done.
+
+| # | Finding | Status in `pass9` |
+| --- | --- | --- |
+| 1 | Telegraph fan, lines and slash arcs are flat, hard-edged polygons | Reworked: one mesh per real hit arc with soft sides, a bright rim and a fill that grows with the wind-up; lanes have soft sides and a locked state; slashes have a white-hot edge and a fading tail. Needs judging in motion |
+| 2 | Water is a blurred blue sheet with a razor edge | Reworked: surface sunk 0.19 m, dark stone lip, pale foam strip, thin streak highlights, dark middle |
+| 3 | Boss bar and HUD cover the characters | Boss bar is now one small line and a 4 px bar, and the camera leans up-screen while the boss lives. Bottom HUD groups still cover actors: open |
+| 4 | Floors repeat one motif; room centres have nothing to look at | Partly: inlays now have a border course, corner blocks and a brighter centre. Floor variants and authored centrepieces: open |
+| 5 | Boss arena evenly toned; black voids cut into rooms | Open |
+| 6 | Flames and boss projectiles are identical flat shapes | Partly: burn flames are small translucent licks over a glow, bolts have stretched ground glows and halos. Animated flame sprites: open |
+| 7 | Combat tints and number piles flatten the actors | Partly: hero hurt and dodge tints roughly halved; burn ticks pooled into one number a second per target. Golem tint and a stronger rim light: open |
+| 8 | Title and intro look like debug screens | Reworked: crest, drawn serif wordmark, framed menu, framed story page. The hero can still stand behind the menu: open |
+
+Regressions it found: the framed boss bar covered more of the boss (fixed, see
+3); softened small telegraphs may be hard to read as warnings (open, needs a
+person playing); darkened rubble reads as stains (open, minor).
+
+### Hardware reviewer
+
+Verdict: 30 fps on hardware is **unproven**, and a locked 30 in the busiest rooms
+is unlikely as things stand. Of its eight earlier findings: two-cycle level
+fixed, video filters fixed, floor anti-aliasing fixed (see the note below),
+six lights per character vertex fixed, frame timers partly fixed, level load
+stall open, excess level geometry open, HUD mode resets open.
+
+| # | Change it ranked | Status |
+| --- | --- | --- |
+| 1 | Make one hardware run able to say which processor is the limit | Partly: the overlay and `PERF` log now split scene, HUD, render, sound and wait, and count text and rectangle calls. RDP busy counters and the RSP profiler: open |
+| 2 | Level vertices take up to four point lights | Open. Left for an A/B on hardware because it changes the look |
+| 3 | Batch the 2D layer | Partly: the whole 2D overlay is recorded into one block per frame, so the CPU no longer waits on the RSP while drawing it, and rectangle mode set-up is grouped. Pre-recorded static panels: open |
+| 4 | Full-screen blends in the heaviest frames | Partly: screen flashes now last about 5 frames instead of 10. Inventory still draws over a rendered world: open |
+| 5 | Stacked blended decals and halos | Partly: the boss cleave is one mesh (160 to 90 triangles). Halos on eight braziers and the double boss shadow: open. Some effects grew (see known issues) |
+| 6 | Draw the level front to back | Done: nearest chunks are drawn first |
+| 7 | Tighter chunk culling, lighter repeated meshes | Open. Triangle peak is now about 7,000 against a 6,500 budget |
+| 8 | Switchable cheaper video and anti-alias settings | Open |
+
+Note: the level pass was changed back to full anti-aliasing in this pass,
+because reduced anti-aliasing left dotted dark lines along floor joints. That
+reverses the reviewer's earlier finding 4 and adds a framebuffer read per level
+pixel. It is the first thing to A/B on the MiSTer.
+
+Its list of what must be measured on hardware is in `docs/MISTER.md` terms:
+frame time and the per-part split in the boss fight, the largest room, an empty
+room, inventory, title and victory; level lights 4 against 2; HUD on against
+off; level anti-aliasing modes; video filter modes; level load time and audio
+during it; a long 4 MB session watching the heap.
+
 ## Review 2 (2026-12-31, frame set `pass4`, art critic only)
 
 Verdict: **partly** meets the art bible. Empty rooms are a large step up (smooth

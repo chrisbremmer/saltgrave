@@ -209,3 +209,5 @@ void sound_frame(void)
 
   mixer_try_play();
 }
+
+void sound_pump(void) { mixer_try_play(); }

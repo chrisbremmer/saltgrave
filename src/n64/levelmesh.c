@@ -1,4 +1,5 @@
 #include "levelmesh.h"
+#include "sound.h"
 
 #define CHUNK 2                          // tiles per chunk side
 #define CHUNKS_X (MAP_W / CHUNK)
@@ -13,6 +14,8 @@
 #define PILASTER_D 0.2f
 #define LIP 0.2f                         // width of the pale edge on every cap
 #define POST_NEAR 1.1f                   // gate piers between the camera and a room
+#define WATER_Y -0.1875f                 // the pool lies sunk below the paving (3 model units)
+#define FOAM_Y (WATER_Y + 0.0625f)       // one unit proud of the water, so the two never fight
 
 enum { MAT_FLOOR_A = 0, MAT_FLOOR_B, MAT_WALL_A, MAT_WALL_B, MAT_TRIM, MAT_WATER, MAT_COUNT };
 enum { PIL_COLUMN = 0, PIL_BROKEN, PIL_BRAZIER, PIL_SARCOPHAGUS, PIL_STATUE };
@@ -342,12 +345,6 @@ static bool medallion(int x, int z, float *mx, float *mz, float *hx, float *hz)
   return x >= tx && x < tx + mw && z >= tz && z < tz + md;
 }
 
-static uint8_t floor_material(int x, int z)
-{
-  float a, b, c, d;
-  return medallion(x, z, &a, &b, &c, &d) ? MAT_TRIM : theme_at(x, z)->floor;
-}
-
 // Slow changes of tone across the paving, and a dimmer margin round the chancel.
 static float floor_tone(float x, float z, int x_tile, int z_tile)
 {
@@ -360,55 +357,165 @@ static float floor_tone(float x, float z, int x_tile, int z_tile)
   return g * (0.62f + 0.38f * clampf(edge / 5.0f, 0.0f, 1.0f));
 }
 
+// Distance from a point on the brine to the nearest stone. It is the same from
+// every tile that shares the point, so fades have no steps along tile edges.
+static float shore_dist(int x, int z, float vx, float vz)
+{
+  float d = 4.0f;
+  for (int tz = z - 2; tz <= z + 2; tz++)
+    for (int tx = x - 2; tx <= x + 2; tx++) {
+      if (level_tile(lv, tx, tz) == T_WATER) continue;
+      float ex = fmaxf(fmaxf(tx * TILE_SIZE - vx, vx - (tx + 1) * TILE_SIZE), 0.0f);
+      float ez = fmaxf(fmaxf(tz * TILE_SIZE - vz, vz - (tz + 1) * TILE_SIZE), 0.0f);
+      d = fminf(d, sqrtf(ex * ex + ez * ez));
+    }
+  return d;
+}
+
+// A point of the brine in tile (x, z), pale where it laps at stone and dark in
+// the middle. The 32-texel texture repeats every two tiles across and every four
+// along, so it has to wrap exactly on those boundaries.
+static BVert water_vert(int x, int z, float vx, float y, float vz, bool foam)
+{
+  float u = (x & 1) * 16.0f + (vx - x * TILE_SIZE) * 8.0f;
+  float v = (z & 3) * 8.0f + (vz - z * TILE_SIZE) * 4.0f;
+  float t = fminf(shore_dist(x, z, vx, vz) / 3.0f, 1.0f);
+  float gain = 1.10f - 0.62f * t * (2.0f - t);
+  uint32_t c = bake(vx, y, vz, 0, 1, 0, gain);
+  if (foam) {
+    // Broken pale scum, brightest in patches, never lost in the dark.
+    uint32_t h = hash2((int)lroundf(vx) + 31, (int)lroundf(vz) + 17);
+    int k = 100 + (int)(h & 15) * 7;
+    int r = clampi((int)(c >> 24) * 2, k * 3 / 4, 255);
+    int g = clampi((int)((c >> 16) & 0xFF) * 2, k, 255);
+    int b = clampi((int)((c >> 8) & 0xFF) * 2, k + 8, 255);
+    c = ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 0xFF;
+  }
+  return mk(vx, y, vz, 0, 1, 0, c, u, v);
+}
+
+// How far the foam reaches from a point on the shore line.
+static float foam_reach(float x, float z)
+{
+  return 0.22f + (hash2((int)lroundf(x), (int)lroundf(z)) & 7) * 0.034f;
+}
+
+// The foam along every stone edge of a water tile, mitred where two edges meet,
+// with a small square where only a corner of stone touches it.
+static void foam(int x, int z)
+{
+  static const int8_t side[4][2] = {{-1, 0}, {0, 1}, {1, 0}, {0, -1}};   // counter-clockwise
+  float cx = (x + 0.5f) * TILE_SIZE, cz = (z + 0.5f) * TILE_SIZE;
+  for (int s = 0; s < 4; s++) {
+    int nx = side[s][0], nz = side[s][1];
+    int ax = nz, az = -nx;                  // along the edge, so that the quads face up
+    if (level_tile(lv, x + nx, z + nz) == T_WATER) continue;
+    bool shut0 = level_tile(lv, x - ax, z - az) != T_WATER;
+    bool shut1 = level_tile(lv, x + ax, z + az) != T_WATER;
+    BVert out[3], in[3];
+    for (int i = 0; i < 3; i++) {
+      float ox = cx + nx + ax * (i - 1), oz = cz + nz + az * (i - 1);
+      float w = foam_reach(ox, oz);
+      float slide = i == 0 && shut0 ? w : i == 2 && shut1 ? -w : 0.0f;
+      out[i] = water_vert(x, z, ox, FOAM_Y, oz, true);
+      in[i] = water_vert(x, z, ox - nx * w + ax * slide, FOAM_Y, oz - nz * w + az * slide, false);
+    }
+    for (int i = 0; i < 2; i++) quad(out[i], out[i + 1], in[i + 1], in[i]);
+  }
+  for (int s = 0; s < 4; s++) {
+    int nx = side[s][0], nz = side[s][1], mx = side[(s + 1) & 3][0], mz = side[(s + 1) & 3][1];
+    if (level_tile(lv, x + nx, z + nz) != T_WATER || level_tile(lv, x + mx, z + mz) != T_WATER) continue;
+    if (level_tile(lv, x + nx + mx, z + nz + mz) == T_WATER) continue;
+    float ox = cx + nx + mx, oz = cz + nz + mz, w = foam_reach(ox, oz);
+    quad(water_vert(x, z, ox, FOAM_Y, oz, true),
+         water_vert(x, z, ox - nx * w, FOAM_Y, oz - nz * w, false),
+         water_vert(x, z, ox - (nx + mx) * w, FOAM_Y, oz - (nz + mz) * w, false),
+         water_vert(x, z, ox - mx * w, FOAM_Y, oz - mz * w, false));
+  }
+}
+
+// The dark face of the paving where it drops to the brine. Only the two edges
+// that look toward the camera are ever seen.
+static void water_lip(int x, int z)
+{
+  float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
+  uint8_t west = level_tile(lv, x - 1, z), north = level_tile(lv, x, z - 1);
+  for (int i = 0; i < 2; i++) {
+    if (west != T_WATER && west != T_VOID)
+      face_quad(&(Face){0, x0, z0 + TILE_SIZE}, i, i + 1, WATER_Y, 0, 0.12f, 0.50f, 0.4f);
+    if (north != T_WATER && north != T_VOID)
+      face_quad(&(Face){1, x0, z0}, i, i + 1, WATER_Y, 0, 0.12f, 0.50f, 0.4f);
+  }
+}
+
+// An inlay is laid as designed stonework: a course of long warm stones round its
+// edge, a square block at each corner, and a heart of contrasting paving that
+// brightens toward the middle. It reuses the floor's metre grid, one quad each.
+static void inlay_tile(int x, int z, float mx, float mz, float hx, float hz)
+{
+  bool chancel = theme_at(x, z) == &themes[TH_CHANCEL];
+  int heart = theme_at(x, z)->floor == MAT_FLOOR_B ? MAT_TRIM : MAT_FLOOR_B;
+  for (int j = 0; j < 2; j++) {
+    for (int i = 0; i < 2; i++) {
+      // Metres from the inlay's corner to this quad's.
+      float qx = x * TILE_SIZE + i - (mx - hx), qz = z * TILE_SIZE + j - (mz - hz);
+      bool side_x = qx < 0.5f || qx > 2 * hx - 1.5f, side_z = qz < 0.5f || qz > 2 * hz - 1.5f;
+      bool border = side_x || side_z;
+      if (cur_mat != (border ? MAT_TRIM : heart)) continue;
+      static const int8_t corner[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+      BVert v[4];
+      for (int k = 0; k < 4; k++) {
+        float lx = qx + corner[k][0], lz = qz + corner[k][1];
+        float vx = mx - hx + lx, vz = mz - hz + lz;
+        float ex = fminf(lx, 2 * hx - lx), ez = fminf(lz, 2 * hz - lz);   // in from the edge
+        float g = floor_ao(vx, vz) * floor_tone(vx, vz, x, z);
+        float u, t;
+        if (side_x && side_z) { u = ex * 32.0f; t = ez * 32.0f; }          // corner block
+        else if (side_z) { u = (lx - 1.0f) * PX; t = ez * PX; }
+        else if (side_x) { u = (lz - 1.0f) * PX; t = ex * PX; }
+        else {
+          u = (lx - 1.0f) * PX; t = (lz - 1.0f) * PX;
+          g *= fminf(ex, ez) < 1.5f ? 0.98f : 1.34f;
+        }
+        if (border) g *= side_x && side_z ? 1.22f : 0.94f;
+        if (chancel) g *= 0.82f;                          // pale trim under its own fire
+        uint32_t c = bake(vx, 0, vz, 0, 1, 0, g);
+        if (border) {                                     // a warm stone, apart from the slate
+          uint32_t cg = ((c >> 16) & 0xFF) * 15 / 16, cb = ((c >> 8) & 0xFF) * 3 / 4;
+          c = (c & 0xFF0000FFu) | (cg << 16) | (cb << 8);
+        }
+        v[k] = mk(vx, 0, vz, 0, 1, 0, c, u, t);
+      }
+      quad(v[0], v[1], v[2], v[3]);
+    }
+  }
+}
+
 static void floor_tile(int x, int z, bool water)
 {
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
-  float y = water ? -0.03f : 0.0f;
-  float gain = water ? 1.3f : 1.0f;
-  float px = water ? 8.0f : PX;
+  float y = 0.0f;
   // Each texture covers a 2x2 block of tiles. So that the paving does not repeat
   // in an obvious grid, each row of flagstone blocks is slid along by its own
   // amount. Mirroring blocks instead would break the courses where they meet.
   int slide = !water && cur_mat == MAT_FLOOR_A ? (int)(hash2(7, z >> 1) & 63) : 0;
-  float mx, mz, hx, hz;
-  bool inlay = !water && medallion(x, z, &mx, &mz, &hx, &hz);
   BVert g[3][3];
   for (int j = 0; j < 3; j++) {
     for (int i = 0; i < 3; i++) {
       float vx = x0 + i * 1.0f, vz = z0 + j * 1.0f;
-      float u = ((x & 1) * 2 + i) * px + slide, v = ((z & 1) * 2 + j) * px;
-      float g_here = gain * floor_ao(vx, vz);
-      if (!water) g_here *= floor_tone(vx, vz, x, z);
-      if (inlay) {
-        // Concentric by vertex colour: dark border, bright band, pale heart.
-        float in = fminf(hx - fabsf(vx - mx), hz - fabsf(vz - mz));
-        g_here *= in < 0.5f ? 0.70f : in < 1.5f ? 1.30f : in < 2.5f ? 0.92f : 1.22f;
-        if (theme_at(x, z) == &themes[TH_CHANCEL]) g_here *= 0.82f;   // pale trim under its own fire
-      }
       if (water) {
-        // Long ripples, pale where the brine laps at stone and dark in the middle.
-        // The 32-texel texture repeats every two tiles across and every four along,
-        // so it has to wrap exactly on those boundaries.
-        v = ((z & 3) * 2 + j) * (px * 0.5f);
-        // Distance to the nearest stone, so the fade is the same from every
-        // tile that shares this vertex and has no steps along tile edges.
-        float d = 4.0f;
-        for (int tz = z - 2; tz <= z + 2; tz++)
-          for (int tx = x - 2; tx <= x + 2; tx++) {
-            if (level_tile(lv, tx, tz) == T_WATER) continue;
-            float ex = fmaxf(fmaxf(tx * TILE_SIZE - vx, vx - (tx + 1) * TILE_SIZE), 0.0f);
-            float ez = fmaxf(fmaxf(tz * TILE_SIZE - vz, vz - (tz + 1) * TILE_SIZE), 0.0f);
-            d = fminf(d, sqrtf(ex * ex + ez * ez));
-          }
-        float t = fminf(d / 3.0f, 1.0f);
-        g_here = 1.10f - 0.62f * t * (2.0f - t);
+        g[j][i] = water_vert(x, z, vx, WATER_Y, vz, false);
+        continue;
       }
+      float u = ((x & 1) * 2 + i) * PX + slide, v = ((z & 1) * 2 + j) * PX;
+      float g_here = floor_ao(vx, vz) * floor_tone(vx, vz, x, z);
       g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, g_here), u, v);
     }
   }
   for (int j = 0; j < 2; j++)
     for (int i = 0; i < 2; i++)
       quad(g[j + 1][i], g[j + 1][i + 1], g[j][i + 1], g[j][i]);
+  if (water) foam(x, z);
 }
 
 // One visible side of a wall tile.
@@ -687,15 +794,19 @@ static void build_tile(int x, int z)
   uint8_t t = level_tile(lv, x, z);
   switch (t) {
     case T_FLOOR:
-    case T_PILLAR:
-      if (cur_mat == floor_material(x, z)) floor_tile(x, z, false);
+    case T_PILLAR: {
+      float mx, mz, hx, hz;
+      if (medallion(x, z, &mx, &mz, &hx, &hz)) inlay_tile(x, z, mx, mz, hx, hz);
+      else if (cur_mat == theme_at(x, z)->floor) floor_tile(x, z, false);
       if (t == T_PILLAR) pillar_tile(x, z);
       break;
+    }
     case T_DOOR:
       if (cur_mat == MAT_TRIM) floor_tile(x, z, false);  // a worn threshold slab
       break;
     case T_WATER:
       if (cur_mat == MAT_WATER) floor_tile(x, z, true);
+      if (cur_mat == MAT_TRIM) water_lip(x, z);
       break;
     case T_WALL:
       wall_tile(x, z);
@@ -716,10 +827,14 @@ void levelmesh_build(const Level *L)
   vert_alloc_n = 0;
   tri_total = 0;
 
+  // The build takes most of a second: feed the audio mixer as it goes (never
+  // inside a block that is being recorded) so the music does not drop out.
   lv = L;
+  sound_pump();
   map_themes();
   place_torches();
   place_props();
+  sound_pump();
 
   for (int cz = 0; cz < CHUNKS_Z; cz++) {
     for (int cx = 0; cx < CHUNKS_X; cx++) {
@@ -736,6 +851,7 @@ void levelmesh_build(const Level *L)
             build_tile(x, z);
         flush();
         rspq_block_t *block = rspq_block_end();
+        sound_pump();
         if (batch_tris == 0) { rspq_block_free(block); continue; }
         chunk_block[cz][cx][cur_mat] = block;
         chunk_tris[cz][cx][cur_mat] = (uint16_t)batch_tris;
@@ -775,7 +891,9 @@ void levelmesh_draw(void)
   }
   for (int m = 0; m < MAT_COUNT; m++) {
     bool bound = false;
-    for (int i = 0; i < seen_n; i++) {
+    // The eye sits at +x,+z, so the last chunks collected are the nearest: draw
+    // those first and the depth test rejects what they hide.
+    for (int i = seen_n - 1; i >= 0; i--) {
       int cx = seen[i][0], cz = seen[i][1];
       if (!chunk_block[cz][cx][m]) continue;
       if (!bound) {

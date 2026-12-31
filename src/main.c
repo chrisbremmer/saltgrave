@@ -44,6 +44,7 @@ static float anim_time;            // seconds of simulated time, for scene anima
 static float title_time;
 static V3 cam;                     // smoothed camera target
 static float cam_zoom = 1.0f;
+static float cam_lean;              // metres the target is pushed up-screen (boss fight)
 static bool save_pending;          // a calm moment was reached; write the profile
 static bool inv_changed;
 static bool show_perf;
@@ -51,11 +52,12 @@ static bool show_perf;
 // Frame timing, in milliseconds. "cpu" is the game's own work: everything in a
 // frame except the render call, which also waits for the display.
 static float frame_ms, cpu_ms;
-// Where the frame goes: rules, building the scene, the render call, sound, and
+// Where the frame goes: rules, building the scene, the render call (which also
+// absorbs any wait for room in the RSP queue), the 2D overlay, sound, and
 // waiting on the display (for a free framebuffer and at the end of the frame).
-enum { PT_SIM, PT_DRAW, PT_RENDER, PT_SOUND, PT_END, PT_COUNT };
+enum { PT_SIM, PT_SCENE, PT_RENDER, PT_HUD, PT_SOUND, PT_END, PT_COUNT };
 static float part_ms[PT_COUNT];
-static uint64_t render_ticks;
+static uint64_t render_ticks, render_end_ticks;
 #if AUTOPLAY
 static float perf_sum, perf_max, perf_cpu_sum;
 static int perf_frames;
@@ -149,6 +151,7 @@ static void start_run(void)
   input_flush();                   // presses made on the previous screen do not carry over
   cam = v3(world.player.pos.x, 0.9f, world.player.pos.z);
   cam_zoom = 1.0f;
+  cam_lean = 0.0f;
   sim_debt = 0;
   save_pending = false;
   sound_music(MUSIC_CRYPT);
@@ -262,8 +265,11 @@ static void sim_tick(void)
 
   // The camera eases after the hero, and leans in when a run ends.
   const Player *p = &world.player;
-  cam.x += (p->pos.x - cam.x) * 0.24f;
-  cam.z += (p->pos.z - cam.z) * 0.24f;
+  // While the boss lives the view leans up-screen, so the fight sits clear of his bar.
+  bool boss_up = world.boss_slot >= 0 && enemy_alive(&world.enemies[world.boss_slot]);
+  cam_lean += ((boss_up ? 0.62f : 0.0f) - cam_lean) * 0.05f;
+  cam.x += (p->pos.x - cam_lean - cam.x) * 0.24f;
+  cam.z += (p->pos.z - cam_lean - cam.z) * 0.24f;
   cam_zoom += ((world.run_state == RUN_PLAYING ? 1.0f : 0.86f) - cam_zoom) * 0.04f;
 
 #if AUTOPLAY
@@ -392,10 +398,12 @@ static void update(float dt)
 
 static void draw_perf(void)
 {
-  gfx_rect(SAFE_X - 2, 28, SAFE_X + 170, 72, RGBA32(0, 0, 0, 150));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f draw %.1f rdr %.1f snd %.1f wait %.1f",
-           (double)part_ms[PT_SIM], (double)part_ms[PT_DRAW], (double)part_ms[PT_RENDER],
-           (double)part_ms[PT_SOUND], (double)part_ms[PT_END]);
+  gfx_rect(SAFE_X - 2, 28, SAFE_R, 82, RGBA32(0, 0, 0, 150));
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f scene %.1f rdr %.1f hud %.1f",
+           (double)part_ms[PT_SIM], (double)part_ms[PT_SCENE], (double)part_ms[PT_RENDER],
+           (double)part_ms[PT_HUD]);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 70, "snd %.1f wait %.1f  text %d rect %d",
+           (double)part_ms[PT_SOUND], (double)part_ms[PT_END], gfx_text_count(), gfx_rect_count());
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 30, "%.1f fps  %.1f ms  cpu %.1f",
            (double)display_get_fps(), (double)frame_ms, (double)cpu_ms);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 40, "tris %d  draws %d", gfx_tri_count(), gfx_draw_count());
@@ -411,7 +419,8 @@ static void render(bool blank)
   uint64_t t0 = get_ticks();
   if (blank) gfx_render_blank(RGBA32(4, 3, 7, 255));
   else gfx_render_world(levelmesh_draw);
-  render_ticks = get_ticks() - t0;
+  render_end_ticks = get_ticks();
+  render_ticks = render_end_ticks - t0;
   begin_ticks = gfx_fb_wait_ticks();
 }
 
@@ -455,6 +464,7 @@ static void draw(void)
     else gfx_text(FONT_SMALL, style, AL_LEFT, SAFE_X, SAFE_Y, "Saving");
   }
   if (show_perf) draw_perf();
+  gfx_overlay_end();
 }
 
 // ---- Performance log ----------------------------------------------------------------
@@ -472,12 +482,14 @@ static void perf_frame(void)
   if (TICKS_TO_US(now - perf_since) < PERF_LOG_SECONDS * 1000000ull) return;
   int room = level_room_at(&world.level, world.player.pos, 0.0f);
   debugf("PERF fps=%.1f frame_ms_avg=%.2f frame_ms_max=%.2f tris=%d draws=%d enemies=%d heap_used_kb=%d "
-         "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f draw_ms=%.2f render_ms=%.2f sound_ms=%.2f wait_ms=%.2f\n",
+         "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f scene_ms=%.2f render_ms=%.2f hud_ms=%.2f sound_ms=%.2f "
+         "wait_ms=%.2f texts=%d rects=%d\n",
          (double)display_get_fps(), (double)(perf_sum / perf_frames), (double)perf_max, gfx_tri_count(),
          gfx_draw_count(), world_enemies_alive(&world), heap_used_kb(), room, STATE_NAME[state],
          (double)(perf_cpu_sum / perf_frames), (double)(part_sum[PT_SIM] / perf_frames),
-         (double)(part_sum[PT_DRAW] / perf_frames), (double)(part_sum[PT_RENDER] / perf_frames),
-         (double)(part_sum[PT_SOUND] / perf_frames), (double)(part_sum[PT_END] / perf_frames));
+         (double)(part_sum[PT_SCENE] / perf_frames), (double)(part_sum[PT_RENDER] / perf_frames),
+         (double)(part_sum[PT_HUD] / perf_frames), (double)(part_sum[PT_SOUND] / perf_frames),
+         (double)(part_sum[PT_END] / perf_frames), gfx_text_count(), gfx_rect_count());
   for (int i = 0; i < PT_COUNT; i++) part_sum[i] = 0;
   perf_sum = perf_max = perf_cpu_sum = 0;
   perf_frames = 0;
@@ -547,7 +559,8 @@ int main(void)
     frame_ms = TICKS_TO_US(now - frame_start) / 1000.0f;
     cpu_ms = TICKS_TO_US(now - frame_start - render_ticks) / 1000.0f;
     part_ms[PT_SIM] = TICKS_TO_US(t_b - t_a) / 1000.0f;
-    part_ms[PT_DRAW] = TICKS_TO_US(t_c - t_b - render_ticks) / 1000.0f;
+    part_ms[PT_SCENE] = TICKS_TO_US(render_end_ticks - render_ticks - t_b) / 1000.0f;
+    part_ms[PT_HUD] = TICKS_TO_US(t_c - render_end_ticks) / 1000.0f;
     part_ms[PT_RENDER] = TICKS_TO_US(render_ticks - begin_ticks) / 1000.0f;
     part_ms[PT_SOUND] = TICKS_TO_US(t_d - t_c) / 1000.0f;
     part_ms[PT_END] = TICKS_TO_US(now - t_d + begin_ticks) / 1000.0f;

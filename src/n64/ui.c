@@ -88,12 +88,59 @@ V3 ui_title_focus(const Level *L, float time)
   return v3(cx + fm_sinf(time * 0.21f) * rx, 0.9f, cz + fm_sinf(time * 0.42f) * rz);
 }
 
-static void menu_item(float y, bool selected, const char *text)
+// A small cut gem, the mark used on dividers and beside the chosen item.
+static void diamond(int cx, int cy, int r, color_t c)
+{
+  for (int i = -r; i <= r; i++) {
+    int half = r - abs(i);
+    gfx_rect(cx - half, cy + i, cx + half + 1, cy + i + 1, c);
+  }
+}
+
+// A ruled line that fades toward its ends, with a gem in the middle.
+static void divider(int y, int half, color_t c)
+{
+  for (int i = 0; i < 4; i++) {
+    int x0 = 6 + (half - 6) * i / 4, x1 = 6 + (half - 6) * (i + 1) / 4;
+    color_t line = RGBA32(c.r, c.g, c.b, 255 - 60 * i);
+    gfx_rect(CX - x1, y, CX - x0, y + 1, line);
+    gfx_rect(CX + x0 + 1, y, CX + x1 + 1, y + 1, line);
+  }
+  diamond(CX, y, 3, c);
+  diamond(CX, y, 1, gfx_style_color(ST_GOLD));
+}
+
+// The crest: a flame standing over the tide. Used by the title and the opening.
+static void crest(float y)
+{
+  static sprite_t *art;
+  if (!art) art = sprite_load("rom:/icon_emblem.sprite");
+  gfx_sprite(art, CX - art->width / 2, y, RGBA32(255, 255, 255, 255));
+}
+
+// The veil over the flyover, deepening toward the top and bottom edges so the
+// lettering has a ground. One blend per pixel: stacked passes would leave seams
+// in the 16-bit framebuffer.
+static void title_veil(int veil)
+{
+  const int step = 3;
+  for (int y = 0; y < SCREEN_H; y += step) {
+    int top = 190 * maxi(0, 108 - y) / 108, foot = 210 * maxi(0, y - 168) / 72;
+    gfx_rect(0, y, SCREEN_W, y + step, RGBA32(4, 3, 7, veil + (255 - veil) * maxi(top, foot) / 255));
+  }
+}
+
+static void menu_item(float y, bool selected, float time, const char *text)
 {
   if (selected) {
-    float half = hud_text_width(FONT_BIG, text) * 0.5f;
-    gfx_rect(CX - half - 14, y + 5, CX - half - 8, y + 11, gfx_style_color(ST_EMBER));
-    gfx_rect(CX + half + 8, y + 5, CX + half + 14, y + 11, gfx_style_color(ST_EMBER));
+    float glow = 0.5f + 0.5f * fm_sinf(time * 5.0f);
+    gfx_rect(100, y - 2, 220, y + 18, RGBA32(150, 66, 24, 70 + (int)(50 * glow)));
+    gfx_rect(100, y - 2, 220, y - 1, RULE);
+    gfx_rect(100, y + 17, 220, y + 18, RULE);
+    int half = hud_text_width(FONT_BIG, text) / 2 + 8;
+    int lean = (int)(2.0f * glow);
+    diamond(CX - half - lean, (int)y + 8, 3, gfx_style_color(ST_EMBER));
+    diamond(CX + half + lean, (int)y + 8, 3, gfx_style_color(ST_EMBER));
   }
   gfx_text(FONT_BIG, selected ? ST_GOLD : ST_GREY, AL_CENTER, CX, y, "%s", text);
 }
@@ -103,12 +150,14 @@ void ui_title_draw(float time, bool can_save)
   // Dip to black around each cut between rooms.
   float in_room = fmodf(time, TITLE_ROOM_SECONDS);
   float edge = fminf(in_room, TITLE_ROOM_SECONDS - in_room);
-  int veil = 90 + (int)(165 * clampf(1.0f - edge / 0.8f, 0.0f, 1.0f));
-  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(4, 3, 7, veil));
+  int veil = 70 + (int)(185 * clampf(1.0f - edge / 0.8f, 0.0f, 1.0f));
+  title_veil(veil);
 
-  gfx_text(FONT_TITLE, ST_EMBER, AL_CENTER, CX, 30, "SALTGRAVE");
-  gfx_rect(CX - 96, 68, CX + 96, 69, RULE);
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 74, "A descent in salt and ember");
+  // The lock-up: crest, name, rule, motto.
+  crest(SAFE_Y);
+  gfx_text(FONT_TITLE, ST_EMBER, AL_CENTER, CX, 40, "SALTGRAVE");
+  divider(76, 116, RULE);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, CX, 82, "A descent in salt and ember");
 
   if (title_confirm) {
     hud_panel(40, 100, 280, 166, RULE);
@@ -116,36 +165,49 @@ void ui_title_draw(float time, bool can_save)
     gfx_text(FONT_SMALL, ST_RED, AL_CENTER, CX, 130, "The saved Ashwarden will be lost");
     gfx_text(FONT_SMALL, ST_GOLD, AL_CENTER, CX, 148, "A  Yes        B  No");
   } else if (title_has_save) {
-    menu_item(104, title_cursor == 0, "Continue");
-    gfx_text(FONT_SMALL, title_cursor == 0 ? ST_WHITE : ST_DIM, AL_CENTER, CX, 123,
+    hud_panel(92, 100, 228, 170, RULE);
+    menu_item(108, title_cursor == 0, time, "Continue");
+    gfx_text(FONT_SMALL, title_cursor == 0 ? ST_WHITE : ST_DIM, AL_CENTER, CX, 129,
              "Level %d    Depth %d", title_level, title_depth);
-    menu_item(142, title_cursor == 1, "New Game");
+    menu_item(146, title_cursor == 1, time, "New Game");
   } else {
-    menu_item(116, true, "New Game");
+    hud_panel(92, 118, 228, 150, RULE);
+    menu_item(126, true, time, "New Game");
   }
 
   if (!can_save)
     gfx_text(FONT_SMALL, ST_RED, AL_CENTER, CX, 176, "No save memory - progress will not be kept");
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 194, "%s", input_mapping_brief(0));
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 206, "%s", input_mapping_brief(1));
+  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 196, "%s", input_mapping_brief(0));
+  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 208, "%s", input_mapping_brief(1));
 }
 
 // ---- Opening card ---------------------------------------------------------------
 
+// One centred line of the story, rising out of the dark from frame `from`.
+static void story_line(int frames, int from, int style, float y, const char *text)
+{
+  int age = frames - from;
+  if (age <= 0) return;
+  gfx_text(FONT_BIG, age <= 3 ? ST_DIM : age <= 6 ? ST_GREY : style, AL_CENTER, CX, y, "%s", text);
+}
+
 void ui_intro_draw(int frames)
 {
-  const float x = 36;
-  const int width = SCREEN_W - 2 * 36;
-  gfx_text(FONT_BIG, ST_EMBER, AL_LEFT, x, 30, "The Saltgrave");
-  gfx_rect(x, 51, x + width, 52, RULE);
-  float y = 60;
-  y += paragraph(FONT_BIG, ST_WHITE, x, y, width,
-                 "The sea took the abbey in one night. Its monks did not drown. "
-                 "They wait below, salted and hollow.") + 10;
-  if (frames > 45)
-    paragraph(FONT_BIG, ST_GOLD, x, y, width, "You are an Ashwarden. Carry the fire down.");
+  hud_panel(SAFE_X, SAFE_Y, SAFE_R, SAFE_B, RULE);
+  crest(SAFE_Y + 8);
+  gfx_text(FONT_BIG, ST_EMBER, AL_CENTER, CX, 49, "The Saltgrave");
+  divider(70, 100, RULE);
+
+  story_line(frames, 2, ST_WHITE, 78, "The sea took the abbey");
+  story_line(frames, 8, ST_WHITE, 95, "in one night. Its monks");
+  story_line(frames, 14, ST_WHITE, 112, "did not drown. They wait");
+  story_line(frames, 20, ST_WHITE, 129, "below, salted and hollow.");
+
+  if (frames > 30) divider(151, 56, RULE);
+  story_line(frames, 30, ST_GOLD, 158, "You are an Ashwarden.");
+  story_line(frames, 36, ST_GOLD, 175, "Carry the fire down.");
   if (frames > 75)
-    gfx_text(FONT_SMALL, (frames / 16) & 1 ? ST_GREY : ST_WHITE, AL_RIGHT, SAFE_R, SAFE_B - 12, "A  Descend");
+    gfx_text(FONT_SMALL, (frames / 16) & 1 ? ST_GREY : ST_WHITE, AL_CENTER, CX, 202, "A  Descend");
 }
 
 // ---- Inventory ------------------------------------------------------------------

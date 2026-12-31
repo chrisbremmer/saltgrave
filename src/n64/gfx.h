@@ -58,9 +58,14 @@ bool gfx_project(V3 world, float *sx, float *sy);
 // Render everything collected since gfx_begin(): attaches the framebuffer,
 // draws the level through `draw_level`, then each pass. Leaves the RDP ready
 // for 2D drawing; finish with gfx_end().
+//
+// Everything drawn between a render call and gfx_overlay_end() is recorded and
+// submitted in one piece, so it must be drawing only: no rspq_wait() and no
+// mixer or other RSP work in that span.
 void gfx_render_world(void (*draw_level)(void));
 // For screens with no 3D scene: attach and clear only.
 void gfx_render_blank(color_t color);
+void gfx_overlay_end(void);
 void gfx_end(void);
 #if SHOTS
 // Like gfx_end(), but first writes the finished frame to the debug log as
@@ -72,6 +77,8 @@ int gfx_draw_count(void);
 uint64_t gfx_fb_wait_ticks(void);   // time the last frame waited for a free framebuffer     // meshes submitted last frame
 int gfx_tri_count(void);      // triangles submitted last frame (before culling)
 void gfx_add_tris(int n);
+int gfx_text_count(void);     // 2D text and rectangle calls last frame,
+int gfx_rect_count(void);     // not counting direct rdpq drawing
 
 // ---- 2D helpers --------------------------------------------------------------
 

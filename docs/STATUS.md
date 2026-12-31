@@ -65,27 +65,37 @@ unknown until someone plays it.
 
 | Measure | Value |
 | --- | --- |
-| ROM size | 1,310,720 bytes (1.25 MB of the 16 MB target) |
-| Heap in use, peak | 1,436 KB in 4 MB mode (3,309 KB available); 1,457 KB in 8 MB mode |
-| Frame rate | 30 fps in most samples; 6 of 58 two-second samples below 29.5, lowest 25.1 |
-| Where the frame goes (short run, emulator) | Rules about 1 ms; building the scene and drawing the HUD 18 to 28 ms; render call 2 to 5 ms; sound 1 ms; waiting for the display 1 to 12 ms |
-| Triangles per frame | Up to 6,149 in the 4 MB run; 7,291 seen once at depth 2 |
+| ROM size | 1,343,488 bytes (1.28 MB of the 16 MB target) |
+| Heap in use, peak | 1,643 KB in 4 MB mode (3,268 KB available) |
+| Frame rate | 30 fps in most samples; 3 of 46 five-second samples below 29.5 (27.4 and 28.1 in the biggest fights, and the sample holding the level build) |
+| Where the frame goes (4 MB run, averages) | Rules about 1 ms; building the scene 4 ms; HUD 4 ms; render call 5 ms; sound 1 ms; waiting on the graphics processor and display 18 ms |
+| 2D calls per frame | About 10 texts and 44 rectangles in play, up to 101 rectangles |
+| Triangles per frame | Up to 7,023 at depth 2 with 7 enemies |
 | Enemies alive at once | Up to 7 |
-| Worst single frame | About 0.72 s when a new run builds its level |
+| Worst single frame | About 1.3 s when a new run builds its level (it was 0.7 s before the level gained lips, foam and inlays) |
 
 The art bible's budget is 4,500 triangles typical and 6,500 peak. The peak is
 exceeded in the largest fights.
 
+The 2D overlay is now recorded and handed to the graphics processor in one
+piece, so the CPU no longer waits while drawing the HUD. In the emulator the
+time outside the render call fell from 18 to 28 ms to about 8 to 10 ms. ares
+charges little or nothing for pixel fill, so on a console the gain may be much
+smaller.
+
 ## Known issues
 
-- Building the scene and HUD takes 18 ms or more a frame in the emulator even in an empty room. It is the largest part of the frame and has not been broken down yet; it may include time blocked on the graphics queue.
-- The art does not yet meet `docs/ART_BIBLE.md`; the latest review in `docs/REVIEWS.md` says "partly".
-- Frame rate dips in the busiest fights and the boss room, in the emulator.
-- A hitch of about 0.7 s when a run starts.
-- The font is a dot-matrix face; a designed typeface is still to come.
-- Walls on the camera side can hide the hero; there is no cut-away yet.
+- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly", and it judged the pass before this one.
+- Animation, effect timing and telegraph growth have only been judged from still frames, never in motion by a person.
+- Triangle peaks of about 7,000 exceed the 6,500 budget. Wind-up markers, projectile halos and burn flames added triangles in this pass.
+- Frame rate dips to about 27 in the biggest fights, in the emulator.
+- A hitch of about 1.3 s when a run starts. Sound is now fed during it, which has not been listened to.
+- The level is drawn with full anti-aliasing again to remove dotted floor joints; its cost on hardware is unknown.
+- Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
+- Entities wading through water stand about 0.19 m above the lowered surface.
+- On the title screen the hero can stand behind the menu.
+- Walls on the camera side can still hide the hero in places; there is no cut-away.
 - No arrows for threats outside the view.
-- Victory and death text sits directly on the scene, without a panel.
 - The level layout is fixed; only encounters and loot vary between runs.
 - One save slot.
 - No licence chosen; all rights reserved until one is.
@@ -94,4 +104,6 @@ exceeded in the largest fights.
 
 - Anything on a MiSTer or an original console: boot, picture, frame rate, saves.
 - Play with a physical controller, and readability on a television.
+- The recorded 2D overlay, the new typefaces through the video filter, and audio during the level build, on real hardware.
+- Input latency now that the CPU can run a frame ahead of the graphics processor.
 - PAL.

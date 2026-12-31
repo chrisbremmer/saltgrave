@@ -13,6 +13,10 @@ so hardware compatibility and performance there are unverified.
 
 ![The Sluice](docs/screenshots/sluice.png)
 
+![The Drowned Prior](docs/screenshots/drowned-prior.png)
+
+![Title screen](docs/screenshots/title.png)
+
 ## What is in the slice
 
 - One class, the Ashwarden: a three-hit sword combo, a dodge roll, and two

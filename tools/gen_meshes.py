@@ -809,8 +809,8 @@ def build_decals():
                     mesh.poly([pt(i, r0), pt(i, r1), pt(i + 1, r1), pt(i + 1, r0)], W, alphas=[al0, al1, al1, al0])
         return mesh
 
-    # Area warning: a faint field that brightens to a rim and then fades out.
-    reg('DISC', bands(Mesh(emissive=True), [(0, 46), (0.62, 84), (0.90, 255), (1.0, 0)], n=20))
+    # Area warning: a faint field, a bright rim just inside and a soft edge.
+    reg('DISC', bands(Mesh(emissive=True), [(0, 24), (0.70, 56), (0.92, 255), (1.0, 0)], n=20))
 
     soft = Mesh(emissive=True)                                                # opaque centre, clear rim
     for i in range(N):
@@ -818,53 +818,107 @@ def build_decals():
     reg('DISC_SOFT', soft)
 
     # A line of light with soft edges on both sides.
-    reg('RING', bands(Mesh(emissive=True), [(0.78, 0), (0.90, 255), (1.0, 0)], n=24))
+    reg('RING', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=24))
 
-    # Melee cone: 120 degrees wide, pointing +Z; brightest along its outer arc.
-    reg('CONE', bands(Mesh(emissive=True), [(0, 30), (0.60, 80), (0.90, 255), (1.0, 0)], n=8,
-                      a0=math.radians(-60), a1=math.radians(60)))
+    def sector(half, mid):
+        """Melee warning pointing +Z, `half` degrees each way: the radial profile of
+        DISC, a lit line down both sides and a soft angular edge. `mid` is the
+        number of plain segments between the two sides."""
+        inner = half - 12
+        angs = ([-half, -half + 4] + [-inner + 2 * inner * i / mid for i in range(mid + 1)]
+                + [half - 4, half])
+        kind = [0, 2] + [1] * (mid + 1) + [2, 0]                  # edge, side line, field
+        stops = [(0, 22, 22), (0.74, 50, 165), (0.93, 255, 255), (1.0, 0, 0)]
+        mesh = Mesh(emissive=True)
 
-    # Sword slash: a crescent covering 150 degrees, bright on its outer edge.
+        def vert(j, s):
+            a, (r, field, side) = math.radians(angs[j]), stops[s]
+            return (math.sin(a) * r, 0.0, math.cos(a) * r), (0, field, side)[kind[j]]
+
+        for j in range(len(angs) - 1):
+            for s in range(len(stops) - 1):
+                quad = [vert(j, s), vert(j, s + 1), vert(j + 1, s + 1)]
+                if stops[s][0] > 0:
+                    quad.append(vert(j + 1, s))
+                mesh.poly([p for p, _ in quad], W, alphas=[al for _, al in quad])
+        return mesh
+
+    # The three melee arcs, matching the cosines the rules test against.
+    reg('CONE', sector(55, 3))           # husk strike
+    reg('CONE_BRUTE', sector(65, 4))     # brute swipe
+    reg('CONE_CLEAVE', sector(80, 5))    # the Prior's cleave
+
+    # Sword slash: a crescent covering 150 degrees. White-hot just inside its
+    # outer edge, trailing to ember on the inside, brightest toward the leading end.
     slash = Mesh(emissive=True)
     seg = 8
+    ember, body = (255, 120, 50), (255, 215, 160)
+
+    def cross(t):
+        a = math.radians(-75 + 150 * t)
+        w = math.sin(math.pi * t ** 1.6)                          # peak near t = 0.65
+        r_in = 1 - 0.50 * math.sin(math.pi * t)
+        out = []
+        for r, col, al in ((r_in, ember, 0), (1 - (1 - r_in) * 0.24, W, int(255 * w)), (1.04, body, 0)):
+            out.append(((math.sin(a) * r, 0, math.cos(a) * r), col, al))
+        return out
+
     for i in range(seg):
-        t0, t1 = i / seg, (i + 1) / seg
-        a0, a1 = math.radians(-75 + 150 * t0), math.radians(-75 + 150 * t1)
-        w0, w1 = math.sin(math.pi * t0), math.sin(math.pi * t1)
-        i0 = (math.sin(a0) * (1 - 0.42 * w0), 0, math.cos(a0) * (1 - 0.42 * w0))
-        i1 = (math.sin(a1) * (1 - 0.42 * w1), 0, math.cos(a1) * (1 - 0.42 * w1))
-        o0, o1 = (math.sin(a0), 0, math.cos(a0)), (math.sin(a1), 0, math.cos(a1))
-        slash.poly([i0, o0, o1, i1], W, alphas=[0, int(255 * w0), int(255 * w1), 0])
+        c0, c1 = cross(i / seg), cross((i + 1) / seg)
+        for k in range(2):
+            quad = [c0[k], c0[k + 1], c1[k + 1], c1[k]]
+            slash.poly([q[0] for q in quad], W, cols=[q[1] for q in quad], alphas=[q[2] for q in quad])
     reg('SLASH', slash)
 
-    # Unit strip along +Z (charge lanes, aim lines): 1 wide, 1 long.
-    strip = Mesh(emissive=True)
-    for x0, x1, al0, al1 in ((-0.5, -0.28, 0, 255), (-0.28, 0.28, 255, 255), (0.28, 0.5, 255, 0)):
-        for z0, z1, k0, k1 in ((0.0, 0.7, 1.0, 0.55), (0.7, 1.0, 0.55, 0.0)):   # fades out at the far end
-            strip.poly([(x0, 0, z0), (x0, 0, z1), (x1, 0, z1), (x1, 0, z0)], W,
-                       alphas=[int(al0 * k0), int(al0 * k1), int(al1 * k1), int(al1 * k0)])
-    reg('STRIP', strip)
+    # Floor strips: 1 wide, 1 long along +Z. `xs` is (x, alpha) across the strip
+    # and `zs` (z, alpha) along it.
+    def lane(name, xs, zs):
+        strip = Mesh(emissive=True)
+        for (x0, al0), (x1, al1) in zip(xs, xs[1:]):
+            for (z0, k0), (z1, k1) in zip(zs, zs[1:]):
+                strip.poly([(x0, 0, z0), (x0, 0, z1), (x1, 0, z1), (x1, 0, z0)], W,
+                           alphas=[int(al0 * k0), int(al0 * k1), int(al1 * k1), int(al1 * k0)])
+        reg(name, strip)
 
-    # Loot beam: two crossed upright quads fading toward the top.
+    far = [(0.0, 1.0), (0.75, 0.75), (1.0, 0.0)]                  # fades out at the far end
+    # Charge lane: soft sides, a bright line inside each and a faint middle.
+    lane('STRIP', [(-0.5, 0), (-0.40, 255), (-0.24, 70), (0.24, 70), (0.40, 255), (0.5, 0)], far)
+    # Aim line: one soft-sided thread.
+    lane('LINE', [(-0.5, 0), (0.0, 255), (0.5, 0)], far)
+    # The part that grows with a wind-up: brightest at its advancing front.
+    lane('FILL', [(-0.5, 0), (-0.34, 255), (0.34, 255), (0.5, 0)], [(0.0, 0.25), (0.90, 1.0), (1.0, 0.0)])
+
+    # Light shaft (loot, portal, level-up): two crossed upright planes, soft at
+    # the sides and fading toward the top.
     beam = Mesh(emissive=True)
     for ang in (0, 90):
         b = Mesh(emissive=True)
-        b.poly([(-0.5, 0, 0), (0.5, 0, 0), (0.5, 1, 0), (-0.5, 1, 0)], W, alphas=[230, 230, 0, 0])
-        b.poly([(0.5, 0, 0), (-0.5, 0, 0), (-0.5, 1, 0), (0.5, 1, 0)], W, alphas=[230, 230, 0, 0])
+        for x0, x1, al0, al1 in ((-0.6, 0.0, 0, 255), (0.0, 0.6, 255, 0)):
+            quad = [(x0, 0, 0), (x1, 0, 0), (x1, 1, 0), (x0, 1, 0)]
+            b.poly(quad, W, alphas=[al0, al1, 0, 0])
+            b.poly([quad[1], quad[0], quad[3], quad[2]], W, alphas=[al1, al0, 0, 0])
         beam.add(b.rot_y(ang + 45))
     reg('BEAM', beam)
 
-    # Fire wave: an upright crescent that travels along +Z.
+    # Fire wave: an upright crescent that travels along +Z, white-hot at the
+    # floor, burning out at its top and its two tips.
     wave = Mesh(emissive=True)
     seg = 6
     hot, core = rgb('ff6a14'), rgb('ffe890')
+
+    def tongue(i):
+        a = math.radians(-70 + 140 * i / seg)
+        k = 0.35 + 0.65 * math.sin(math.pi * i / seg)
+        x, z = math.sin(a), math.cos(a) - 0.6
+        return [((x, 0.0, z), core, int(255 * k)), ((x * 0.96, 0.45 * k + 0.1, z - 0.08), hot, int(220 * k)),
+                ((x * 0.9, 1.15 * k, z - 0.24), rgb('c02808'), 0)]
+
     for i in range(seg):
-        a0 = math.radians(-70 + 140 * i / seg)
-        a1 = math.radians(-70 + 140 * (i + 1) / seg)
-        b0, b1 = (math.sin(a0), 0, math.cos(a0) - 0.6), (math.sin(a1), 0, math.cos(a1) - 0.6)
-        t0, t1 = (b0[0] * 0.9, 1.0, b0[2] - 0.2), (b1[0] * 0.9, 1.0, b1[2] - 0.2)
-        wave.poly([b0, b1, t1, t0], hot, cols=[core, core, hot, hot], alphas=[255, 255, 40, 40])
-        wave.poly([b1, b0, t0, t1], hot, cols=[core, core, hot, hot], alphas=[255, 255, 40, 40])
+        c0, c1 = tongue(i), tongue(i + 1)
+        for k in range(2):
+            quad = [c0[k], c1[k], c1[k + 1], c0[k + 1]]
+            for q in (quad, [quad[1], quad[0], quad[3], quad[2]]):
+                wave.poly([v[0] for v in q], hot, cols=[v[1] for v in q], alphas=[v[2] for v in q])
     reg('WAVE', wave)
 
 

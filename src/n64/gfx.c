@@ -35,6 +35,11 @@ static int draw_n[PASS_COUNT];
 static Light lights[MAX_LIGHTS];
 static int light_n;
 static int stat_draws, stat_tris, cur_tris;
+static int text_n, rect_n;               // 2D calls collected this frame
+static int stat_texts, stat_rects;
+// The 2D overlay of each frame is recorded into a block, one per matrix pool.
+static rspq_block_t *overlay_block[FB_COUNT];
+static bool overlay_open;
 static rdpq_font_t *fonts[4];
 
 static const color_t STYLE_COLORS[ST_COUNT] = {
@@ -156,6 +161,7 @@ void gfx_begin(void)
   mat_used = 0;
   light_n = 0;
   cur_tris = 0;
+  text_n = rect_n = 0;
   for (int p = 0; p < PASS_COUNT; p++) draw_n[p] = 0;
 }
 
@@ -204,6 +210,31 @@ bool gfx_project(V3 world, float *sx, float *sy)
   *sx = out.v[0];
   *sy = out.v[1];
   return out.v[2] > 0.0f && out.v[2] < 1.0f;
+}
+
+// ---- Overlay recording -------------------------------------------------------
+
+// The RSP queue is small, so 2D commands issued straight after the 3D passes
+// block the CPU until the RSP has worked through the whole scene. Recorded
+// into a block instead, they cost one queue entry and the CPU goes on to the
+// next frame while the RSP draws this one.
+static void overlay_begin(void)
+{
+  // display_get() has just returned, so the frame that last ran this slot
+  // (FB_COUNT frames ago) has left the queue and its block can be freed.
+  if (overlay_block[frame_idx]) rspq_block_free(overlay_block[frame_idx]);
+  rspq_block_begin();
+  overlay_open = true;
+}
+
+void gfx_overlay_end(void)
+{
+  if (!overlay_open) return;
+  overlay_open = false;
+  overlay_block[frame_idx] = rspq_block_end();
+  rspq_block_run(overlay_block[frame_idx]);
+  stat_texts = text_n;
+  stat_rects = rect_n;
 }
 
 // ---- Rendering ---------------------------------------------------------------
@@ -296,7 +327,7 @@ void gfx_render_world(void (*draw_level)(void))
   // would double the cost of the floor that fills the whole screen. The level
   // fades into the dark through its baked light instead.
   set_fog(false);
-  rdpq_mode_antialias(AA_REDUCED);
+  rdpq_mode_antialias(AA_STANDARD);
   t3d_light_set_ambient(black);
   for (int i = 0; i < light_n; i++)
     t3d_light_set_point(i, lights[i].color, &lights[i].pos, lights[i].size, false);
@@ -361,6 +392,7 @@ void gfx_render_world(void (*draw_level)(void))
 
   stat_draws = draw_n[PASS_DECAL] + draw_n[PASS_LIT] + draw_n[PASS_GLOW] + draw_n[PASS_ALPHA];
   stat_tris = cur_tris;
+  overlay_begin();
 }
 
 void gfx_render_blank(color_t color)
@@ -372,10 +404,12 @@ void gfx_render_blank(color_t color)
   rdpq_clear(color);
   stat_draws = 0;
   stat_tris = 0;
+  overlay_begin();
 }
 
 void gfx_end(void)
 {
+  gfx_overlay_end();
   rdpq_detach_show();
 }
 
@@ -383,6 +417,7 @@ void gfx_end(void)
 void gfx_end_capture(const char *name)
 {
   static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  gfx_overlay_end();
   rdpq_detach_wait();                        // the RDP has finished drawing into cur_fb
   const surface_t *fb = cur_fb;
   debugf("SHOT begin %s %d %d\n", name, fb->width, fb->height);
@@ -411,6 +446,8 @@ void gfx_end_capture(const char *name)
 
 int gfx_draw_count(void) { return stat_draws; }
 uint64_t gfx_fb_wait_ticks(void) { return fb_wait_ticks; }
+int gfx_text_count(void) { return stat_texts; }
+int gfx_rect_count(void) { return stat_rects; }
 int gfx_tri_count(void) { return stat_tris; }
 void gfx_add_tris(int n) { cur_tris += n; }
 
@@ -435,6 +472,7 @@ void gfx_text(int font, int style, int align, float x, float y, const char *fmt,
   va_end(args);
   rdpq_textparms_t parms = {.style_id = (int16_t)style, .disable_aa_fix = true};
   float px = x;
+  text_n++;
   rdpq_set_mode_standard();
   if (align == AL_CENTER) {
     parms.align = ALIGN_CENTER;
@@ -458,9 +496,12 @@ int gfx_text_box(int font, int style, float x, float y, int width, const char *t
 
 void gfx_rect(float x0, float y0, float x1, float y1, color_t c)
 {
+  rect_n++;
+  rdpq_mode_begin();                       // one mode update on the RSP, not three
   rdpq_set_mode_standard();
   rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
   rdpq_mode_blender(c.a < 255 ? RDPQ_BLENDER_MULTIPLY : 0);
+  rdpq_mode_end();
   rdpq_set_prim_color(c);
   rdpq_fill_rectangle(x0, y0, x1, y1);
 }
@@ -475,10 +516,12 @@ void gfx_frame_rect(float x0, float y0, float x1, float y1, color_t c)
 
 void gfx_sprite(sprite_t *s, float x, float y, color_t tint)
 {
+  rdpq_mode_begin();
   rdpq_set_mode_standard();
   rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
   rdpq_mode_alphacompare(1);
   rdpq_mode_blender(tint.a < 255 ? RDPQ_BLENDER_MULTIPLY : 0);
+  rdpq_mode_end();
   rdpq_set_prim_color(tint);
   rdpq_sprite_blit(s, x, y, NULL);
 }
