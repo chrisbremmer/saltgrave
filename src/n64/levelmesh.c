@@ -132,7 +132,7 @@ static void map_themes(void)
 
 static void light_at(float x, float y, float z, float nx, float ny, float nz, float c[3])
 {
-  c[0] = 0.105f; c[1] = 0.120f; c[2] = 0.165f;     // what little light there is with no torch
+  c[0] = 0.120f; c[1] = 0.145f; c[2] = 0.205f;     // what little light there is with no torch
   for (int i = 0; i < torch_n; i++) {
     const Torch *t = &torches[i];
     float dx = t->pos.x - x, dy = t->pos.y - y, dz = t->pos.z - z;
@@ -143,7 +143,7 @@ static void light_at(float x, float y, float z, float nx, float ny, float nz, fl
     att *= att;
     float ndl = d > 0.01f ? (dx * nx + dy * ny + dz * nz) / d : 1.0f;
     if (ndl < 0.3f) ndl = 0.3f;
-    float k = att * ndl * 1.35f;
+    float k = att * ndl * 1.6f;
     c[0] += t->r * k; c[1] += t->g * k; c[2] += t->b * k;
   }
 }
@@ -411,7 +411,7 @@ static void pillar_tile(int x, int z)
       box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);
       for (int k = 0; k < 8; k++) top[k] = 2.75f;
       drum(cx, cz, 0.46f, 0.35f, top, 1.0f, false, 0);
-      box(x0 + 0.38f, z0 + 0.38f, x0 + 1.62f, z0 + 1.62f, 2.75f, 3.05f, 0.9f, 0.3f);
+      box(x0 + 0.38f, z0 + 0.38f, x0 + 1.62f, z0 + 1.62f, 2.75f, 3.05f, 0.9f, 0.6f);
       break;
     case PIL_BROKEN:
       box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);

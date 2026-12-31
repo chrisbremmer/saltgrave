@@ -17,6 +17,8 @@ static uint8_t latched;       // BTN_* pressed since the last input_game()
 static MenuInput menu;
 static int repeat_frames[4];  // up, down, left, right
 
+static uint8_t ignore_mask;
+
 static uint8_t game_buttons(joypad_buttons_t b)
 {
   uint8_t m = 0;
@@ -44,8 +46,11 @@ void input_poll(void)
   pad = joypad_get_inputs(JOYPAD_PORT_1);
   joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
 
-  held_now = game_buttons(pad.btn);
-  latched |= game_buttons(pressed);
+  // A button held through a screen change counts again only once it is released.
+  uint8_t down = game_buttons(pad.btn);
+  ignore_mask &= down;
+  held_now = down & (uint8_t)~ignore_mask;
+  latched |= game_buttons(pressed) & (uint8_t)~ignore_mask;
 
   menu.up = repeating(0, pad.btn.d_up || pad.stick_y > MENU_TILT);
   menu.down = repeating(1, pad.btn.d_down || pad.stick_y < -MENU_TILT);
@@ -84,6 +89,13 @@ Input input_game(void)
   };
   latched = 0;
   return in;
+}
+
+void input_flush(void)
+{
+  latched = 0;
+  held_now = 0;
+  ignore_mask = game_buttons(pad.btn);
 }
 
 const MenuInput *input_menu(void) { return &menu; }

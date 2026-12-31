@@ -97,7 +97,7 @@ static void start_run(void)
   scene_reset(&world);
   fx_reset();
   hud_reset(&world);
-  input_game();                    // drop presses made on the previous screen
+  input_flush();                   // presses made on the previous screen do not carry over
   cam = v3(world.player.pos.x, 0.9f, world.player.pos.z);
   cam_zoom = 1.0f;
   sim_debt = 0;
@@ -151,7 +151,7 @@ static void open_inventory(void)
 static void close_inventory(void)
 {
   if (inv_changed) checkpoint();
-  input_game();
+  input_flush();
   sim_debt = 0;
   set_state(GS_PLAY);
 }

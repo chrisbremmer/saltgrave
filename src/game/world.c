@@ -517,6 +517,7 @@ void world_init(World *w, const Profile *profile, uint32_t seed)
   rng_seed(&w->rng, seed, 0x5A17);
   w->depth = profile->depth;
   w->profile_flags = profile->flags;
+  w->start_flags = profile->flags;
   w->base_kills = profile->kills;
   w->base_deaths = profile->deaths;
   w->base_victories = profile->victories;
@@ -547,6 +548,16 @@ void world_export_profile(const World *w, Profile *out)
   out->level = p->level;
   out->xp = p->xp;
   out->flags = w->profile_flags;
+  // A one-time legendary only counts as claimed once it is in the bag: while
+  // it still lies on the floor, a save must leave it owed to the player.
+  for (int i = 0; i < MAX_DROPS; i++) {
+    const Drop *d = &w->drops[i];
+    if (!d->active || d->kind != DROP_ITEM) continue;
+    uint8_t owed = 0;
+    if (d->item.legend == LEG_PYRE_TONGUE) owed = PROFILE_FLAG_CHEST_LEGEND;
+    if (d->item.legend == LEG_TRIDENT_SIGIL) owed = PROFILE_FLAG_BOSS_LEGEND;
+    out->flags &= (uint8_t)~(owed & (uint8_t)~w->start_flags);
+  }
   out->potions = 3;
   out->depth = w->depth;
   out->kills = w->base_kills + w->kills;

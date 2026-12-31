@@ -838,9 +838,9 @@ void scene_draw(const World *w, float time)
   const Player *p = &w->player;
   // The hero's ember glow is always light 0.
   float flick = 1.0f + 0.05f * fm_sinf(time * 13.0f) + 0.03f * fm_sinf(time * 29.0f);
-  int lr = (int)(150 * flick), lg = (int)(104 * flick), lb = (int)(62 * flick);
+  int lr = (int)(124 * flick), lg = (int)(86 * flick), lb = (int)(50 * flick);
   if (p->state == PS_DEAD) { lr /= 3; lg /= 3; lb /= 3; }
-  gfx_light(v3(p->pos.x, 1.6f, p->pos.z), RGBA32(lr, lg, lb, 255), 8.5f);
+  gfx_light(v3(p->pos.x, 1.6f, p->pos.z), RGBA32(lr, lg, lb, 255), 7.0f);
 
   draw_torches();
   draw_props();

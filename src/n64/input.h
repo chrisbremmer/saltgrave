@@ -21,6 +21,9 @@ void input_poll(void);
 // Input for one simulation tick. Buttons pressed since the last call count as
 // held for this tick, so a tap between two ticks is never lost.
 Input input_game(void);
+// Forget pending presses and ignore buttons that are down right now until they
+// are released; call when gameplay starts or resumes.
+void input_flush(void);
 
 // This frame's menu actions.
 const MenuInput *input_menu(void);

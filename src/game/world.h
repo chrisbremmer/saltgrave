@@ -261,6 +261,7 @@ typedef struct {
   uint8_t prev_held;
   uint8_t chest_state;     // ChestState
   uint8_t profile_flags;
+  uint8_t start_flags;          // profile_flags as the run began
   bool exit_active;
   bool wave_pending;
   int16_t wave_delay;

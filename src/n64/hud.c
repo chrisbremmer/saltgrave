@@ -341,7 +341,7 @@ static void draw_prompts(const World *w)
   for (int i = 0; i < LOG_LINES; i++) {
     const LogLine *l = &logs[i];
     if (l->age >= LOG_TICKS) continue;
-    gfx_text(FONT_SMALL, l->age > LOG_TICKS - 10 ? ST_DIM : l->style, AL_LEFT, SAFE_X, 146 + 11 * i, "+ %s", l->text);
+    gfx_text(FONT_SMALL, l->age > LOG_TICKS - 10 ? ST_DIM : l->style, AL_LEFT, SAFE_X, 124 + 11 * i, "+ %s", l->text);
   }
 }
 

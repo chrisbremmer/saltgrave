@@ -708,6 +708,30 @@ TEST(test_death_and_progression)
   }
 }
 
+// A one-time legendary left on the floor must stay owed to the player in a save.
+TEST(test_unclaimed_legendary_stays_owed)
+{
+  World *w = &g_world;
+  Profile p, out;
+  profile_new(&p);
+  world_init(w, &p, 7);
+  Item sigil = item_legendary(&w->rng, LEG_TRIDENT_SIGIL, 3);
+  drop_spawn(w, DROP_ITEM, v2(w->player.pos.x + 6.0f, w->player.pos.z), &sigil);
+  w->profile_flags |= PROFILE_FLAG_BOSS_LEGEND;          // as the boss kill sets it
+  world_export_profile(w, &out);
+  CHECK(!(out.flags & PROFILE_FLAG_BOSS_LEGEND));        // still on the floor: owed
+  for (int i = 0; i < MAX_DROPS; i++) w->drops[i].active = false;
+  world_export_profile(w, &out);
+  CHECK(out.flags & PROFILE_FLAG_BOSS_LEGEND);           // picked up: claimed
+
+  // A claim made in an earlier run is never undone by a later random drop.
+  p.flags = PROFILE_FLAG_BOSS_LEGEND;
+  world_init(w, &p, 8);
+  drop_spawn(w, DROP_ITEM, v2(w->player.pos.x + 6.0f, w->player.pos.z), &sigil);
+  world_export_profile(w, &out);
+  CHECK(out.flags & PROFILE_FLAG_BOSS_LEGEND);
+}
+
 int main(void)
 {
   RUN(test_rng);
@@ -722,6 +746,7 @@ int main(void)
   RUN(test_determinism);
   RUN(test_full_run);
   RUN(test_death_and_progression);
+  RUN(test_unclaimed_legendary_stays_owed);
   printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

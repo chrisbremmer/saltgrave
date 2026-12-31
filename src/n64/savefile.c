@@ -43,7 +43,9 @@ bool savefile_write(const Profile *p)
 {
   if (!savefile_available()) return false;
   uint8_t buf[SAVE_SLOT_SIZE];
-  int next = save_next_slot(slot);
+  // While an earlier save is still being flushed, write over that same slot so
+  // the last complete copy is never touched.
+  int next = (slot >= 0 && eeprom_is_busy()) ? slot : save_next_slot(slot);
   save_encode(p, seq + 1, buf);
   eeprom_write_bytes(buf, (size_t)next * SAVE_SLOT_STRIDE, sizeof(buf));
   slot = next;
