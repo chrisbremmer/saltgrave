@@ -11,6 +11,8 @@ so hardware compatibility and performance there are unverified.
 
 ![Fighting in the Ossuary Hall](docs/screenshots/ossuary-fight.png)
 
+![The Drowned Prior](docs/screenshots/drowned-prior.png)
+
 ## What is in the slice
 
 - One class, the Ashwarden: a three-hit sword combo, a dodge roll, and two
