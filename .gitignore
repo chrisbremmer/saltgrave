@@ -1,0 +1,8 @@
+build/
+*.z64
+*.v64
+.DS_Store
+__pycache__/
+/emu/saves/
+/emu/*.log
+/emu/settings.bml
