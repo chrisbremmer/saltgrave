@@ -699,30 +699,33 @@ def build_decals():
         a = 2 * math.pi * i / n
         return (math.sin(a) * r, y, math.cos(a) * r)
 
-    disc = Mesh(emissive=True)
-    for i in range(N):
-        disc.poly([(0, 0, 0), ring_pt(i, 1), ring_pt(i + 1, 1)], W)
-    reg('DISC', disc)
+    def bands(mesh, stops, n=24, a0=0.0, a1=2 * math.pi):
+        """Concentric bands between (radius, alpha) stops, over an angle range."""
+        def pt(i, r):
+            a = a0 + (a1 - a0) * i / n
+            return (math.sin(a) * r, 0.0, math.cos(a) * r)
+        for (r0, al0), (r1, al1) in zip(stops, stops[1:]):
+            for i in range(n):
+                if r0 == 0:
+                    mesh.poly([pt(i, 0), pt(i, r1), pt(i + 1, r1)], W, alphas=[al0, al1, al1])
+                else:
+                    mesh.poly([pt(i, r0), pt(i, r1), pt(i + 1, r1), pt(i + 1, r0)], W, alphas=[al0, al1, al1, al0])
+        return mesh
+
+    # Area warning: a faint field that brightens to a rim and then fades out.
+    reg('DISC', bands(Mesh(emissive=True), [(0, 46), (0.62, 84), (0.90, 255), (1.0, 0)], n=20))
 
     soft = Mesh(emissive=True)                                                # opaque centre, clear rim
     for i in range(N):
         soft.poly([(0, 0, 0), ring_pt(i, 1), ring_pt(i + 1, 1)], W, alphas=[255, 0, 0])
     reg('DISC_SOFT', soft)
 
-    ring = Mesh(emissive=True)
-    for i in range(N):
-        ring.poly([ring_pt(i, 0.86), ring_pt(i, 1), ring_pt(i + 1, 1), ring_pt(i + 1, 0.86)], W)
-    reg('RING', ring)
+    # A line of light with soft edges on both sides.
+    reg('RING', bands(Mesh(emissive=True), [(0.78, 0), (0.90, 255), (1.0, 0)], n=24))
 
-    # Melee cone: 120 degrees wide, pointing +Z, fading toward the centre.
-    cone = Mesh(emissive=True)
-    seg = 6
-    for i in range(seg):
-        a0 = math.radians(-60 + 120 * i / seg)
-        a1 = math.radians(-60 + 120 * (i + 1) / seg)
-        cone.poly([(0, 0, 0), (math.sin(a0), 0, math.cos(a0)), (math.sin(a1), 0, math.cos(a1))],
-                  W, alphas=[60, 255, 255])
-    reg('CONE', cone)
+    # Melee cone: 120 degrees wide, pointing +Z; brightest along its outer arc.
+    reg('CONE', bands(Mesh(emissive=True), [(0, 30), (0.60, 80), (0.90, 255), (1.0, 0)], n=8,
+                      a0=math.radians(-60), a1=math.radians(60)))
 
     # Sword slash: a crescent covering 150 degrees, bright on its outer edge.
     slash = Mesh(emissive=True)
@@ -739,7 +742,10 @@ def build_decals():
 
     # Unit strip along +Z (charge lanes, aim lines): 1 wide, 1 long.
     strip = Mesh(emissive=True)
-    strip.poly([(-0.5, 0, 0), (-0.5, 0, 1), (0.5, 0, 1), (0.5, 0, 0)], W, alphas=[255, 90, 90, 255])
+    for x0, x1, al0, al1 in ((-0.5, -0.28, 0, 255), (-0.28, 0.28, 255, 255), (0.28, 0.5, 255, 0)):
+        for z0, z1, k0, k1 in ((0.0, 0.7, 1.0, 0.55), (0.7, 1.0, 0.55, 0.0)):   # fades out at the far end
+            strip.poly([(x0, 0, z0), (x0, 0, z1), (x1, 0, z1), (x1, 0, z0)], W,
+                       alphas=[int(al0 * k0), int(al0 * k1), int(al1 * k1), int(al1 * k0)])
     reg('STRIP', strip)
 
     # Loot beam: two crossed upright quads fading toward the top.

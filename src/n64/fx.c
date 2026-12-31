@@ -257,7 +257,7 @@ void fx_event(const World *w, const Event *e)
         at.y = 1.2f;
         burst(at, e->a == ATK_VOLLEY ? 14 : 5, enemy_color(e->b), 2.5f, 2.0f, 6.0f, 9, 2, v2_scale(e->dir, 2.5f));
       } else if (e->a == ATK_SUMMON) {
-        ring(e->pos, 0.6f, 5.0f, 16, with_alpha(TEAL, 220));
+        ring(e->pos, 0.6f, 3.4f, 16, with_alpha(TEAL, 200));
         add_trauma(0.3f);
       }
       break;
@@ -279,7 +279,7 @@ void fx_event(const World *w, const Event *e)
 
     case EV_PLAYER_DIE:
       burst(at, 30, EMBER, 5.0f, 6.0f, 9.0f, 30, 3, v2(0, 0));
-      ring(e->pos, 0.5f, 5.0f, 20, with_alpha(EMBER, 230));
+      ring(e->pos, 0.5f, 2.8f, 20, with_alpha(EMBER, 200));
       add_trauma(1.0f);
       flash(BLOOD, 190.0f);
       break;
@@ -379,8 +379,8 @@ void fx_event(const World *w, const Event *e)
       break;
 
     case EV_LEVEL_UP: {
-      ring(e->pos, 0.4f, 4.0f, 16, with_alpha(GOLD, 255));
-      ring(e->pos, 0.2f, 2.6f, 20, with_alpha(GOLD, 200))->delay = 4;
+      ring(e->pos, 0.4f, 2.8f, 16, with_alpha(GOLD, 220));
+      ring(e->pos, 0.2f, 1.9f, 20, with_alpha(GOLD, 170))->delay = 4;
       MeshFx *b = mesh_fx(MESH_BEAM, PASS_ALPHA, v3(e->pos.x, 0.05f, e->pos.z), 1.4f, 0.5f, 22, with_alpha(GOLD, 230));
       b->height = 5.0f;
       rise(e->pos, 20, GOLD, 1.2f, 28);
@@ -397,8 +397,8 @@ void fx_event(const World *w, const Event *e)
       break;
 
     case EV_BOSS_PHASE:
-      ring(e->pos, 1.0f, 9.0f, 18, with_alpha(TEAL, 255));
-      ring(e->pos, 0.5f, 6.0f, 22, with_alpha(TEAL, 200))->delay = 5;
+      ring(e->pos, 1.0f, 5.5f, 18, with_alpha(TEAL, 230));
+      ring(e->pos, 0.5f, 3.6f, 22, with_alpha(TEAL, 170))->delay = 5;
       at.y = 2.0f;
       burst(at, 30, TEAL, 7.0f, 6.0f, 8.0f, 22, 3, v2(0, 0));
       light(e->pos, RGBA32(80, 220, 200, 255), 12.0f, 18);
@@ -408,7 +408,7 @@ void fx_event(const World *w, const Event *e)
 
     case EV_BOSS_DIE:
       for (int i = 0; i < 3; i++)
-        ring(e->pos, 0.8f, 7.0f + 2.0f * i, 20, with_alpha(i == 1 ? GOLD : TEAL, 255))->delay = (int16_t)(i * 6);
+        ring(e->pos, 0.8f, 4.2f + 1.1f * i, 20, with_alpha(i == 1 ? GOLD : TEAL, 210))->delay = (int16_t)(i * 6);
       at.y = 2.2f;
       burst(at, 40, TEAL, 8.0f, 8.0f, 9.0f, 34, 3, v2(0, 0));
       burst(at, 20, GOLD, 5.0f, 9.0f, 9.0f, 34, 3, v2(0, 0));

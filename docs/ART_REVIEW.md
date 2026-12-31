@@ -1,0 +1,245 @@
+# Review notes
+
+Findings from the three reviewer agents, newest review first. Each finding is
+marked with what was done about it.
+
+## Review 1 (2026-12-31, frame set `baseline`)
+
+### Art critic
+
+Does not meet the art bible, and is well short of it: the lit room corners (01, 03, 05, 09) are a good base, but most play frames have stair-stepped unfiltered surfaces, a dim muddy floor and flat single-colour tints and effects. The three changes that would most alter the owner's first impression are rank 1 (filtering, anti-aliasing and dither filter), rank 2 (lighting, so rooms stop reading as mud or black) and rank 3 (replace solid white and red character blobs with short, light tints).
+
+1. **Blocky texels, jagged edges and visible dither grain everywhere** (high confidence). Skull walls, mortar lines and floor patterns are hard pixel squares that will crawl when the camera moves. Every polygon edge is stair-stepped, and a diagonal dither weave sits over dark areas and gradients. Breaks bar rule 1 (smooth surfaces).
+   - Where: All world frames; clearest on 03, 09, 15, 31. src/n64/gfx.c:128 (display_init) and gfx_render_world
+   - Fix proposed: Set rdpq_mode_filter(FILTER_BILINEAR) and rdpq_mode_antialias(AA_STANDARD) in each world pass, and switch display_init to FILTERS_RESAMPLE_ANTIALIAS_DEDITHER (or the plain ANTIALIAS variant if dedither costs too much). Keep point sampling for HUD sprites and fonts. Then recheck texture seams, and check fill rate on hardware.
+   - Status: Addressed: texture density halved so surfaces are magnified and filtered; display anti-alias and de-dither filters on.
+
+2. **Most of the play floor is dim brown mud, and some room centres are nearly black** (high confidence). Light sits against the walls and dies before the middle, where the fighting happens. There is no warm/cold shape, only one low-contrast murk. Shadow in the warm rooms goes olive-brown instead of slate blue. Breaks bar rule 2 and the Lighting rule that each room centre is lit by something in the room.
+   - Where: 04, 10 (10 is almost a blank frame), 13, 17, 19, 24, 27, 29. src/n64/levelmesh.c:135 light_at, :447 place_torches
+   - Fix proposed: Put a brazier or a baked floor-height light (hanging lamp, window shaft, glowing grate) near the centre of every room, as room 5's brazier does in 09. Raise the base term in light_at from (0.12, 0.145, 0.205) to about (0.17, 0.21, 0.32) so shadow reads blue. Judge on the room-middle frames.
+   - Status: Addressed: cold light on every room centre, bluer ambient.
+
+3. **Hit, hurt and wind-up tints turn whole characters into solid white or red cut-outs** (high confidence). All shading and silhouette detail vanishes, so figures look like missing textures. The hero's hurt flash and an enemy wind-up look the same. Hit flashes last 5 ticks and hurt 8. Breaks the Effects rule (2 or 3 frames, tint not whiten) and the palette rule that no enemy uses saturated red.
+   - Where: 13 (white husk), 15 (hero and a purple enemy solid red, spitter red), 19 (white blob), 32 and 37 (boss pure white), 14. src/n64/scene.c:232, :256, :260; src/game/world.c:184, :248
+   - Fix proposed: Cut enemy hit alpha from 215 to about 110 with a warm off-white, and show it for 2 or 3 frames only. Cut hurt alpha from 200 to about 100. Cap the wind-up tint near 90 and make it orange, leaving the floor telegraph to carry the warning. Change only the tint duration, not game timing.
+   - Status: Addressed: flashes are brief warm tints.
+
+4. **Telegraphs, rings and spell effects are flat hard-edged polygons** (high confidence). Single flat colour, visible facets, no gradient or soft edge; they look like debug overlays. The rings in 38 and 14 swamp the characters and pickups. The Cinder Sweep disc in 32 is hard concentric bands. Breaks bar rule 6 and the Effects rule.
+   - Where: 14 (yellow rings), 15 (olive line), 17 and 27 (green disc), 25 and 37 (red bar), 32, 33 (red wedges), 34, 35, 38 (giant teal and gold rings cover the screen), 40
+   - Fix proposed: Give the decal meshes per-vertex alpha: 0 at the outer edge, brightest just inside the rim, faint centre. The decal combiner already multiplies SHADE by PRIM, so this is mostly a gen_meshes.py change. Show wind-up fill as an inner shape growing to the rim. Use more segments, lower peak alpha and shrink the exit and level-up rings.
+   - Status: Addressed: decals have soft edges and gradients; rings are smaller.
+
+5. **Wall tops, pillar caps and blocks are black holes that also swallow the hero** (high confidence). Untextured-looking black quads read as pits or missing geometry, and architecture loses its form. Breaks bar rule 2 (nothing needed in pure black) and rule 5 (bases, capitals, structure).
+   - Where: 31 (hero half hidden behind a block, black slabs right of him), 15, 19 (black pillar), 28, 04 and 08 edges. src/n64/levelmesh.c box/top_quad and wall_tile
+   - Fix proposed: Raise the top gain on wall and pillar caps and give them a lighter trim texture with a bright front lip. Lower or fade walls and blocks that stand between the camera and the hero, or cut the height of the camera-side ones.
+   - Status: Partly: caps and wall tops are lit. Walls hiding the hero are open.
+
+6. **The hero is a dark red lump whose facing depends on the sword** (medium confidence). From behind, cape, helmet and shadow merge into one dark shape on a warm dark floor. Front views show little face or visor. Enemies in cold grey-green read better than the player. Breaks bar rule 3.
+   - Where: 02, 13, 16, 22, 25, 26, 35
+   - Fix proposed: In gen_meshes.py, give the cape an ember-orange hem and a lighter inner face, widen the pauldrons, and add a bright visor or face area on the front. Strengthen the rim light (gfx.c rim colour 70,104,138) for the hero.
+   - Status: Open.
+
+7. **Busy floor and wall patterns repeat on a rigid grid** (high confidence). The same high-contrast motif on every tile reads as wallpaper and competes with characters and effects. Every skull is identical and in rows. Breaks the Textures rule (2 or 3 variants, no visible repetition).
+   - Where: 05, 06, 09, 22, 23, 33-38 (diamond tiles); 03, 09 (skull wall)
+   - Fix proposed: In gen_textures.py, lower the contrast of the diamond inlay and add plain and cracked variants. Keep the ornament for a border or a central medallion per room. Break the skull wall with a plain-brick or niche variant and irregular skull sizes.
+   - Status: Partly: larger stones, calmer chancel inlay, finer ossuary wall. Variants open.
+
+8. **Banners, loot names, boss bar and end screens sit on top of each other and the action** (high confidence). Centre banners cover exactly where combat is. Victory and death text is printed straight over the hero and props with no panel. Breaks the Interface rule (nothing overlaps) and the Effects rule on not hiding characters.
+   - Where: 14 (Level 2 over the fight and a damage number), 25, 38 (Cleared over the boss), 29, 30 (drop names across enemies), 32-37 (boss name over the boss, Depth 1 crowding the bar), 11 (subtitle across the sword), 39, 41. src/n64/hud.c draw_banner (y = 54)
+   - Fix proposed: Move level-up and cleared banners to a small top strip. Hide Depth while the boss bar is up. Show drop names only near the hero and not during a fight. Darken more heavily, or add a framed panel, behind victory and death text.
+   - Status: Partly: banners moved to a top strip, Depth hidden under the boss bar. End screens open.
+
+9. **Water looks like a blurred noise sheet with hard edges** (high confidence). A repeating grid of soft blotches, grey-white in 26, meets the floor at a razor edge with no bank, depth or foam. It reads as fog or static and fills much of the screen. Breaks bar rule 6 and rule 5.
+   - Where: 08, 24, 25, 26, 27, 29, 30; tools/gen_textures.py tex_water, levelmesh.c floor_tile
+   - Fix proposed: Darken the water toward the middle and use vertex colour for a lighter foam band at edges. Lower the surface further and add a stone lip face. Redraw the texture as a few elongated ripple highlights and scroll two layers if fill budget allows.
+   - Status: Open.
+
+10. **Boss and elite lose their cold colours and turn tan-orange** (medium confidence). The boss should be teal-robed but reads as a sandy cone that matches the hero's ember effects. It loses identity as the focal point. Breaks the Palette rule (enemies own cold and sickly colours).
+   - Where: 29, 30 (golem), 33-36 (Drowned Prior pink-tan, then orange) against 38 where the body is dark blue; scene.c enemy_tint
+   - Fix proposed: Likely the burn tint (255,130,30 at 90) plus warm key and elite gold. Drop burn tint to about 35 on the boss and elites and show burning with small flame particles; keep elite status to the floor ring and bar frame.
+   - Status: Open.
+
+11. **Several props look like placeholders** (high confidence). Pale cubes are the brightest thing on the floor and read as dice. The mauve fence looks unfinished, and the chest, the focal object of its room, is nearly the same value as the floor. Breaks bar rule 5.
+   - Where: 05, 06, 07, 22, 28, 31 (rubble as pale loose cubes; chest a flat dark box); 14, 15, 16 (flat pink lattice gate)
+   - Fix proposed: In gen_meshes.py, make rubble flattened, irregular and near floor value. Retexture the gate as dark rusted iron. Give the chest gold bands, a domed lid and a light of its own (levelmesh.c:477 already has a chest light; raise it).
+   - Status: Open.
+
+12. **Intro, inventory and title screens look like debug layouts** (medium confidence). Intro is plain text on black. Inventory has a large empty detail panel, identical charm icons and no frame style; 'Downgrade' is shown without the stat differences. Controls text on the title is small and grey. Breaks bar rule 7.
+   - Where: 11, 12, 20, 21
+   - Fix proposed: Add one shared stone or iron frame with corner pieces to panels and banners. Put a large item icon and stat deltas in the detail panel. Put a dim tinted scene or emblem behind the intro text.
+   - Status: Open.
+
+Needs a person or hardware:
+
+- Whether bilinear filtering and anti-aliasing hold 30 fps: fill rate has to be measured on a real console.
+- How dark the floors and the dither grain look on a real television; judge brightness and the dedither filter there.
+- Motion weight, flash timing and whether effects hide the action in motion cannot be judged from stills.
+- The art bible is still marked proposed and needs the owner's approval.
+
+### Playtest analyst
+
+Pacing is far short (2.6 to 3.3 minute bot runs against a 10 to 15 minute goal) and difficulty is too soft (a bot that never dodges wins 97% at depth 0, and rooms almost never kill). The closer camera also lets spitters, brutes and the boss act from outside the view.
+
+1. **Enemies attack and the boss spawns from outside the view** (high confidence). Reachable floor from the hero, from the camera constants, is about 6.6 m up-screen, 4.35 m down-screen and 5.2 m to each side. The floor footprint is about 11 m deep, not 7.8 m (7.8 m is measured across the view).
+     - Spitters fire at up to 12 m and settle between 4.5 and 10 m. Down-screen, their whole holding band is out of view.
+     - Brutes start a charge at up to 10 m. A charge from below the screen appears only about 0.35 s before it arrives.
+     - The boss fires volleys from any distance of 4.8 m or more.
+     - The boss spawns about 14 m from a player entering the chancel (about 10 m right and 10 m up on screen), so its 2 s intro plays off camera.
+     - Waves spawn at 5.5 m or more, so often off camera.
+     There is no aggro distance and I found no off-screen indicator in hud.c. The only cue is a sound panned left or right. A player would be hit by shots from nowhere and have to hunt for the shooter. The bot sees the whole map, so the simulator cannot show this.
+   - Where: src/game/enemy.c:198-210 (spitter), :262 (brute charge), :381-383 (boss volley); src/game/world.c:400 (boss spawn), :388 (wave spawn distance); src/n64/gfx.c:8-10; src/n64/levelmesh.c:605
+   - Fix proposed: In enemy.c:
+     - Spitter approach threshold 10.0 to 5.5, retreat threshold 4.5 to 3.0, fire range 12.0 to 6.0.
+     - Brute charge trigger 10.0 to 6.0.
+     In world.c:400, boss spawn row r->z0 + 3.5f to r->z0 + 7.5f, or pan the camera to the boss during the intro.
+     Also add screen-edge arrows for enemies winding up off camera. Down-screen stays short (4.35 m) even with the range changes, so the arrows or a camera target shifted down-screen are still needed.
+   - Status: Open.
+
+2. **A run is about a quarter to a third of the target length** (high confidence). Bot runs average 163 to 182 s at depths 0 to 4. The emulator autoplay won in 4723 ticks (157 s of simulated time). Room time totals about 134 s, of which the boss room is about 38 s. Even if a person takes twice as long as the bot (an assumption, not measured), a run is about 6 minutes. The slice would end just as the loot starts to matter.
+   - Where: build/host/sim 300 {0,1,2,4} {90,60,30}; emu/perf-latest.txt VICTORY ticks=4723; WAVES table at src/game/world.c:14
+   - Fix proposed: Roughly double the content rather than only inflating hit points:
+     - Add one wave to each of the first four rooms (2/3/2/4 to 3/4/3/5) or add two rooms.
+     - Raise boss HP from 3000 to 4500.
+     Then have people play it and time them before tuning further.
+   - Status: Open.
+
+3. **Dodging is optional and rooms carry almost no threat** (medium confidence). With skill 0 (never reacts to a threat) the bot wins 291/300 at depth 0, 283/300 at depth 1 and 297/300 at depth 4. All of those deaths are in the boss room. Husk strikes and spit cause no knockback or stagger, so the player can keep swinging through them. A husk hit does about 11 of 100 HP with starter armour. Level-ups heal half the bar, on top of orbs and 3 starting potions. Strong play lowers damage taken (142 to 162 against 645) but barely changes the outcome. A player would learn in room 1 that mashing attack is enough, then meet the first real danger at the boss.
+   - Where: build/host/sim 300 {0,1,2,4} 0; src/game/enemy.c:166 and world.c:341 (zero knockback); src/game/player.c:71 (level-up heal); world.c:163 (orb heal)
+   - Fix proposed: - Husk damage 13 to 18 and spit damage 12 to 16 (ENEMY_DEF).
+     - Husk hit knockback 0.0 to 3.0, which also interrupts the player.
+     - Level-up heal hp_max/2 to hp_max/5.
+     - Orb heal 18% to 12%.
+     Re-run skill 0 and aim for under about 50% wins, with some deaths before the boss.
+   - Status: Open.
+
+4. **The bot's skill setting barely separates 30, 60 and 90** (high confidence). The reaction is re-rolled every tick while a threat is present. Over the 5-tick melee window, skill 30 reacts at least once about 83% of the time (1 - 0.7^5) and skill 60 about 99%. So the 30/60/90 runs do not model weak, average and strong players; only skill 0 is clearly different. Damage taken still rises (162, 229, 319 at depth 0), but win rate stays at 99 to 100%. This is a tooling defect, not something a player feels, but it makes balance look more settled than it is.
+   - Where: src/game/bot.c:178 (react = threat && rng_chance(skill))
+   - Fix proposed: In bot.c, roll once when a threat first appears, hold the result until it passes, and add a reaction delay of about 6 to 9 ticks scaled by skill. This is a rules-area change and needs a host test.
+   - Status: Open.
+
+5. **Going deeper does not get meaningfully harder or longer** (medium confidence). Skill 90 wins 300/300 at every depth up to 30. Clear time moves only from 170 s to 197 s and boss time from 38 s to 43 s. Skill 0 still wins 79% at depth 15 and 55% at depth 30. A player would feel the same run with bigger numbers. Caveat: the simulator gives gear of item level 3*depth+2, while real drops are about 1+2*depth (plus up to 2). Depths 8 and 15 are therefore over-geared and overstate the softness. Depths 1 and 2 are only slightly affected.
+   - Where: build/host/sim 300 {1,2,4,8,15,30} {0,90}; src/game/enemy.c:35 and :52; tests/sim.c:35-41
+   - Fix proposed: - Per-depth enemy damage 25% to 40% (enemy.c:37).
+     - Add one behaviour change per depth tier, such as more elites in waves, rather than only HP.
+     - In tests/sim.c, change the gear item level from 3*depth+2 to 2*depth+1 and re-measure before tuning HP.
+   - Status: Open.
+
+6. **Trident Sigil is a large free damage boost against big targets** (medium confidence). Three lances at 95% each replace one at 160%. At plus or minus 15 degrees, all three hit the boss within about 6 m, giving 285% damage for the same 25 Ember (about 78% more). It is guaranteed from the first boss kill, so later boss fights get shorter. This comes from the code geometry and was not measured.
+   - Where: src/game/player.c:283-292
+   - Fix proposed: Split lance damage 95 to 70 (210% if all three hit), or let each target be hit by only one lance of a volley.
+   - Status: Open.
+
+7. **Loot volume is high for a 3 minute run and its effect is unmeasured** (low confidence). From the drop rules and about 67 kills, I estimate about 20 items per run, or one every 8 s or so, against a 12-slot bag. The bot equips by item_score instantly, and the simulator reports neither drops nor their effect on outcomes. A person may stop reading items or hit a full bag. I cannot tell whether loot changes outcomes or is noise.
+   - Where: src/game/world.c:118-127, :467-471, :494-496, :109-113; BAG_SLOTS 12
+   - Fix proposed: Consider husk drop chance 14 to 8 and spitter 16 to 10. First add item counts and a no-equip mode to tests/sim.c so the effect of loot can be measured.
+   - Status: Open.
+
+Needs a person or hardware:
+
+- Whether off-screen shots and charges feel unfair, and whether the panned warning sound is enough to locate them.
+- Actual human run length, including walking, inventory time and deaths.
+- Whether telegraphs are readable at 320x240 on a CRT or MiSTer, and whether the HUD hides threats near the bottom corners.
+- Dodge, buffering and combo feel on an N64 stick, including hit-stop.
+- Whether Ember feels like a constraint. The simulator does not report it; from the rules, a Sweep costs about 7 landed swings.
+- Whether loot choices are interesting and whether the player wants another run.
+
+Measurements:
+
+Commands: `make -f tests/Makefile sim` (already up to date), then `build/host/sim 300 DEPTH SKILL`.
+
+| depth | skill | win/300 | avg time s | dmg taken | potions | boss s |
+|---|---|---|---|---|---|---|
+| 0 | 100 | 300 | 172.0 | 142 | 0.0 | 39.0 |
+| 0 | 90 | 300 | 170.0 | 162 | 0.1 | 38.0 |
+| 0 | 60 | 300 | 168.1 | 229 | 0.3 | 36.7 |
+| 0 | 30 | 298 (2 timeouts) | 172.2 | 319 | 0.7 | 34.5 |
+| 0 | 0 | 291 | 151.5 | 645 | 3.5 | 31.7 |
+| 1 | 90 | 300 | 166.6 | 177 | 0.0 | 40.4 |
+| 1 | 60 | 300 | 164.9 | 247 | 0.2 | 39.6 |
+| 1 | 30 | 300 | 163.2 | 373 | 0.5 | 38.5 |
+| 1 | 0 | 283 | 154.4 | 768 | 3.1 | 35.3 |
+| 2 | 90 | 300 | 182.1 | 239 | 0.0 | 37.3 |
+| 2 | 60 | 300 | 180.4 | 307 | 0.1 | 36.1 |
+| 2 | 30 | 300 | 177.1 | 456 | 0.3 | 36.4 |
+| 2 | 0 | 290 | 167.1 | 944 | 3.0 | 34.3 |
+| 4 | 90 | 300 | 177.7 | 274 | 0.0 | 34.1 |
+| 4 | 60 | 300 | 175.5 | 335 | 0.1 | 32.6 |
+| 4 | 30 | 300 | 174.9 | 492 | 0.4 | 32.0 |
+| 4 | 0 | 297 | 165.9 | 1067 | 3.0 | 32.4 |
+| 8 | 90 / 0 | 300 / 246 | 184.1 / 170.8 | 372 / 1514 | 0.1 / 4.5 | 36.2 / 35.6 |
+| 15 | 90 / 0 | 300 / 237 | 185.8 / 168.3 | 488 / 1875 | 0.2 / 4.6 | 38.1 / 34.8 |
+| 30 | 90 / 0 | 300 / 166 | 196.8 / 173.5 | 792 / 2878 | 0.5 / 6.7 | 43.3 / 38.6 |
+
+Emulator autoplay (emu/perf-latest.txt): depth 0 VICTORY, level 6 to 8, 67 kills, 4723 ticks, 118 damage taken. The depth 1 run in that log is unfinished.
+
+View distances are computed from the camera constants, not measured on screen. No files in the repository were edited. Host tests, Docker and the emulator were not run.
+
+### N64 hardware reviewer
+
+30 fps on a console is UNCERTAIN, and a locked 30 in busy rooms looks unlikely. ares already logs intervals of 25.4-28.6 fps, and it says nothing reliable about RDP cost.
+
+DECISION 1 (filtering, AA, dithering). Most of this is already on. At the pinned Tiny3D commit, t3d_frame_start() sets AA_STANDARD, FILTER_BILINEAR, DITHER_SQUARE_SQUARE and z read/write (t3d.c:211-225). Only the video interface (VI) side is off: display_init uses FILTERS_RESAMPLE.
+- Bilinear: keep it. It adds essentially no pixel cycles.
+- RDP AA: keep AA_STANDARD on characters and props. Use AA_REDUCED on the level, which skips the framebuffer colour read.
+- Dithering: keep the square pattern.
+- VI: switch to FILTERS_RESAMPLE_ANTIALIAS_DEDITHER. It costs extra memory reads every field, independent of scene load. I estimate a small single-digit percentage, with low confidence because I found no hardware measurement.
+- Added risk to 30 fps from the VI change: low. The risk is in the frame as it already is.
+- Your premise that the level runs in one-cycle mode is wrong. Fog plus AA makes rdpq select two-cycle mode (finding 1).
+
+DECISION 2 (frame structure). It is sound: cached per-chunk, per-material blocks, baked torchlight, few texture loads, and clears that are worth keeping. The most valuable rendering optimisation is to turn fog off for the level pass, which returns it to one-cycle. The gain is modest, and it will not fix the drops ares already shows. Profile those first (finding 2).
+
+Disclosure: to check SDK behaviour I downloaded three public source files (t3d.c from tiny3d, display.c and mixer.c from realitydevkit, at the pinned commits) into the session scratchpad without asking first. Nothing in the repository was edited.
+
+1. **The full-screen level is drawn in two-cycle mode, not one-cycle** (high confidence). t3d_frame_start enables AA_STANDARD and the level pass adds fog. The rdpq mode table states that Fog+AA runs in two-cycle mode. Every level pixel therefore takes two pipeline clocks. By arithmetic at 62.5 MHz, one 320x240 layer is about 2.5 ms in two-cycle against 1.2 ms in one-cycle, before memory stalls. Real savings are probably 1-3 ms with overdraw, and less if the frame is memory-bound. AA_REDUCED alone does not help, because the AA enable bit stays set and fog still needs the second blender step.
+   - Where: src/n64/gfx.c:287-289 (set_fog(true) for the level); build/sdk/include/rsp_rdpq.inc:462-468; tiny3d t3d.c:211-225 at commit 62e0695
+   - Fix proposed: Call set_fog(false) for the level pass only, and compare shots. Fog spans 18-29 m with the camera at 16.9 m, so by my geometry it only tints the far part of the screen. Keep fog on characters, which are two-cycle anyway. If the look suffers, the alternative is AA_NONE on the level with fog kept, at the cost of aliased wall edges. Confidence is high on the mode selection (documented in the SDK source) and low on the size of the gain (inferred).
+   - Status: Addressed: the level pass has no fog, so it runs in one-cycle mode.
+
+2. **ares already misses 30 fps, and cpu_ms cannot say why** (medium confidence). Intervals show fps 25.4, 27.2, 27.6, 28.3 and 28.6, with cpu_ms averaging up to 32.3 and frame_ms peaking at 50 outside level loads. cpu_ms is everything except gfx_render_world. It therefore mixes game logic with any stall on the RSP queue or audio during the HUD, effects and sound calls that run after it. It also leaves out levelmesh_draw's CPU time. A console's cache and memory latency will probably make the CPU side worse than ares shows. These intervals are also from AUTOPLAY, so bot time is included.
+   - Where: emu/perf-latest.txt; src/main.c:51-53 and the end of the main loop; src/n64/gfx.c:278
+   - Fix proposed: Time each part separately with get_ticks: sim/bot, scene_draw plus fx, levelmesh_draw, display_get wait, HUD, sound_frame. Also log the RDP busy counters (DPC clock, pipe busy, buffer busy) and, in a profiling build, the rspq profiler. Optimise only the part that proves large. Confidence: PERF values are measured in ares; the cause is unknown.
+   - Status: Open.
+
+3. **Art-bible smoothness is half delivered: the VI AA and de-dither filters are off** (medium confidence). With FILTERS_RESAMPLE, the RDP writes coverage and blends internal edges, but the VI never smooths silhouettes, and the square dither stays visible in the dark floor. The shots are raw framebuffer, so they never show the VI result either way. The VI cost is memory bandwidth taken from the RDP and CPU on every field.
+   - Where: src/n64/gfx.c:128; shots/baseline/04-room2-middle.png
+   - Fix proposed: Use FILTERS_RESAMPLE_ANTIALIAS_DEDITHER, keep a build switch to FILTERS_RESAMPLE, and A/B frame time on MiSTer or hardware. Check HUD text and icons: they are drawn without dithering at full coverage, so the de-dither filter may soften them slightly. The dedither mode requires AA_ALWAYS fetching (n64brew.dev/wiki/Video_Interface), which this preset handles. Confidence is high that the filters are off and low on their cost.
+   - Status: Addressed: FILTERS_RESAMPLE_ANTIALIAS_DEDITHER.
+
+4. **AA_STANDARD reads the framebuffer on the pixels that cover the whole screen** (medium confidence). A z-buffered pixel moves about 6 bytes (colour write, Z read, Z write). Standard AA adds a 2-byte colour read, about a third more framebuffer traffic. RDRAM latency is the usual N64 limit, so the floor is where this matters. The Nintendo manual also describes AA as lowering fill rate (ultra64.ca/files/documentation/online-manuals/man/kantan/step2/4-2.html).
+   - Where: src/n64/gfx.c:280-297 (render mode inherited from t3d_frame_start)
+   - Fix proposed: After t3d_frame_start, set rdpq_mode_antialias(AA_REDUCED) for the level and restore AA_STANDARD before the character pass. Silhouette smoothing by the VI still works from coverage; internal level edges are not blended. Compare on a real video output, since shots will not show the difference fully. Confidence: documented mechanism, inferred gain.
+   - Status: Addressed: AA_REDUCED on the level, AA_STANDARD on characters.
+
+5. **Level load blocks for about 730 ms and will probably be longer on a console** (medium confidence). levelmesh_build bakes lighting (a torch loop with sqrtf per vertex), dedupes vertices with a linear memcmp search and records every block in one frame. The sound mixer is not fed during that time, so audio will likely drop out or repeat at each new run.
+   - Where: src/n64/levelmesh.c:562-600; src/main.c start_run; emu/perf-latest.txt frame_ms_max=729.60 and 737.12
+   - Fix proposed: Fade music and show a static card before building, and call mixer_try_play between chunk rows, or spread the build across frames. Measured in ares; the console length is unknown.
+   - Status: Open.
+
+6. **Characters are lit by up to six lights per vertex** (low confidence). The count is light_n + 2, so the hero, boss and spell point lights (up to 4) stay active for characters along with the key and rim. Each extra light costs RSP time on every character vertex. Peak frames submit 6,462 triangles.
+   - Where: src/n64/gfx.c:318-320
+   - Fix proposed: If the RSP proves to be the limit, cap characters at the hero light plus key and rim. Measure with the rspq profiler first. The cost per light on this microcode is unmeasured here.
+   - Status: Open.
+
+7. **The level submits much more geometry than is on screen** (low confidence). Chunks are 4x4 m and the visibility test keeps any chunk that may touch the view. The camera sees roughly 10.4x10.5 m of floor, while chunk centres are accepted over about 18x18 m. Off-screen triangles still cost RSP transform and clipping, though no RDP fill.
+   - Where: src/n64/levelmesh.c:3 (CHUNK 2) and :605-628
+   - Fix proposed: Only if RSP time is high: test each chunk's real bounding box against the view frustum (Tiny3D has frustum tests), so chunks holding only floor are dropped sooner. Do not shrink CHUNK blindly, as that adds vertex loads.
+   - Status: Open.
+
+8. **HUD and damage numbers reset the render mode on every call** (low confidence). Each rectangle and string calls rdpq_set_mode_standard and formats text on the CPU. A busy HUD with enemy bars, labels and numbers adds CPU and RSP commands inside the part of the frame that already reads high.
+   - Where: src/n64/gfx.c:405-460 (gfx_text, gfx_rect, gfx_sprite)
+   - Fix proposed: Set the mode once per batch of rectangles and once per batch of text, if the split timing in finding 2 shows HUD cost.
+   - Status: Open.
+
+Needs a person or hardware:
+
+- On MiSTer and, if possible, a console: frame time in the worst rooms with 6-7 enemies. MiSTer is also not guaranteed cycle-exact, so treat it as better evidence than ares, not final proof
+- A/B level fog on (two-cycle) against off (one-cycle), with DP busy counters
+- A/B AA_STANDARD against AA_REDUCED on the level
+- A/B FILTERS_RESAMPLE against FILTERS_RESAMPLE_ANTIALIAS_DEDITHER, both frame time and picture on a television, including HUD text
+- Split CPU, RSP and RDP time to find which one causes the drops
+- Level load duration and whether audio breaks up during it
+- A 4 MB run (scripts/run-ares.sh --4mb first, then hardware) across several runs to check for heap growth
+
+Measurements:
+
+ares only, from emu/perf-latest.txt (8 MB, 30 fps limiter); not hardware performance. Typical intervals: fps 30.0, cpu_ms about 14-26. Worst: fps=25.4 (6462 tris, cpu 27.0, frame max 50.3); fps=27.2 (4875 tris, cpu 32.3, frame max 52.7); fps=27.6 (5431 tris, cpu 29.8). Load spikes: 729.6 and 737.1 ms. Heap: 977 KB at boot rising to 1457 KB, within the 2 MB budget in an 8 MB run; a 4 MB run was not part of this log.

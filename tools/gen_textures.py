@@ -198,7 +198,7 @@ def tex_floor_b(path):
     c = Canvas(S)
     n1, n2 = value_noise(S, S, 16, rnd), value_noise(S, S, 4, rnd)
     slate = [(0.0, (16, 18, 24)), (0.5, (64, 70, 84)), (1.0, (150, 156, 168))]
-    ochre = [(0.0, (60, 40, 16)), (0.5, (150, 108, 46)), (1.0, (226, 184, 96))]
+    ochre = [(0.0, (46, 34, 18)), (0.5, (104, 80, 42)), (1.0, (158, 132, 78))]
     for y in range(S):
         for x in range(S):
             lx, ly = x % 32, y % 32
@@ -710,7 +710,7 @@ def main():
     write_font(out, 'font_small', 1, ascii_all)
     write_font(out, 'font_big', 2, ascii_all)
     write_font(out, 'font_title', 4, [32] + list(range(65, 91)), gradient=True)
-    print('gen_textures: wrote 3 textures, %d icons, 3 fonts to %s' % (len(ICONS), out))
+    print('gen_textures: wrote 15 textures, %d icons, 3 fonts to %s' % (len(ICONS), out))
 
 
 if __name__ == '__main__':

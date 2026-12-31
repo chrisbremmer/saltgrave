@@ -11,7 +11,7 @@ so hardware compatibility and performance there are unverified.
 
 ![Fighting in the Ossuary Hall](docs/screenshots/ossuary-fight.png)
 
-![The Drowned Prior](docs/screenshots/drowned-prior.png)
+![The Sluice](docs/screenshots/sluice.png)
 
 ## What is in the slice
 

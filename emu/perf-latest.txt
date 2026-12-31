@@ -1,0 +1,51 @@
+BOOT ram_kb=8192 expansion_pak=1 heap_total_kb=7409 heap_used_kb=977 eeprom=4k autoplay=1
+RUN start depth=0 level=6 seed=2676017274
+PERF fps=29.0 frame_ms_avg=38.12 frame_ms_max=729.60 tris=3626 draws=57 enemies=3 heap_used_kb=1408 room=0 state=play cpu_ms_avg=18.75
+PERF fps=30.0 frame_ms_avg=33.40 frame_ms_max=38.79 tris=2971 draws=49 enemies=3 heap_used_kb=1408 room=0 state=play cpu_ms_avg=19.85
+PERF fps=30.0 frame_ms_avg=33.35 frame_ms_max=37.11 tris=2667 draws=43 enemies=0 heap_used_kb=1412 room=0 state=inventory cpu_ms_avg=19.38
+PERF fps=30.0 frame_ms_avg=33.26 frame_ms_max=34.53 tris=2165 draws=28 enemies=0 heap_used_kb=1412 room=-1 state=play cpu_ms_avg=17.55
+PERF fps=30.0 frame_ms_avg=33.60 frame_ms_max=42.83 tris=3629 draws=52 enemies=2 heap_used_kb=1412 room=1 state=play cpu_ms_avg=21.69
+PERF fps=30.0 frame_ms_avg=33.34 frame_ms_max=41.58 tris=4980 draws=72 enemies=6 heap_used_kb=1412 room=1 state=play cpu_ms_avg=19.34
+PERF fps=30.0 frame_ms_avg=33.33 frame_ms_max=37.23 tris=5099 draws=78 enemies=4 heap_used_kb=1412 room=1 state=play cpu_ms_avg=25.98
+PERF fps=30.0 frame_ms_avg=33.55 frame_ms_max=43.07 tris=5513 draws=79 enemies=5 heap_used_kb=1412 room=1 state=play cpu_ms_avg=24.73
+PERF fps=29.9 frame_ms_avg=34.32 frame_ms_max=44.59 tris=4379 draws=63 enemies=2 heap_used_kb=1416 room=1 state=play cpu_ms_avg=29.04
+PERF fps=30.0 frame_ms_avg=33.26 frame_ms_max=37.42 tris=2388 draws=24 enemies=0 heap_used_kb=1421 room=1 state=play cpu_ms_avg=21.32
+PERF fps=30.0 frame_ms_avg=33.40 frame_ms_max=44.01 tris=4904 draws=87 enemies=5 heap_used_kb=1421 room=2 state=play cpu_ms_avg=20.02
+PERF fps=30.0 frame_ms_avg=33.74 frame_ms_max=42.90 tris=4514 draws=77 enemies=4 heap_used_kb=1421 room=2 state=play cpu_ms_avg=22.56
+PERF fps=30.0 frame_ms_avg=33.30 frame_ms_max=37.92 tris=3490 draws=55 enemies=1 heap_used_kb=1425 room=2 state=play cpu_ms_avg=25.57
+PERF fps=30.0 frame_ms_avg=33.30 frame_ms_max=37.44 tris=2692 draws=35 enemies=0 heap_used_kb=1429 room=-1 state=play cpu_ms_avg=18.43
+PERF fps=30.0 frame_ms_avg=33.30 frame_ms_max=35.37 tris=2273 draws=21 enemies=0 heap_used_kb=1429 room=3 state=play cpu_ms_avg=15.06
+PERF fps=30.0 frame_ms_avg=33.37 frame_ms_max=38.02 tris=4320 draws=61 enemies=4 heap_used_kb=1429 room=3 state=play cpu_ms_avg=20.81
+PERF fps=30.0 frame_ms_avg=33.39 frame_ms_max=39.83 tris=2924 draws=33 enemies=5 heap_used_kb=1429 room=3 state=play cpu_ms_avg=18.64
+PERF fps=30.0 frame_ms_avg=33.33 frame_ms_max=39.75 tris=3433 draws=47 enemies=3 heap_used_kb=1429 room=3 state=play cpu_ms_avg=22.55
+PERF fps=30.0 frame_ms_avg=33.29 frame_ms_max=35.10 tris=2427 draws=24 enemies=0 heap_used_kb=1429 room=3 state=play cpu_ms_avg=19.96
+PERF fps=30.0 frame_ms_avg=33.39 frame_ms_max=40.98 tris=4200 draws=62 enemies=5 heap_used_kb=1429 room=3 state=play cpu_ms_avg=22.82
+PERF fps=30.0 frame_ms_avg=33.28 frame_ms_max=39.86 tris=3365 draws=37 enemies=1 heap_used_kb=1429 room=3 state=play cpu_ms_avg=21.42
+PERF fps=30.0 frame_ms_avg=33.36 frame_ms_max=42.58 tris=4888 draws=69 enemies=7 heap_used_kb=1429 room=3 state=play cpu_ms_avg=20.99
+PERF fps=29.8 frame_ms_avg=34.12 frame_ms_max=41.52 tris=4616 draws=70 enemies=3 heap_used_kb=1429 room=3 state=play cpu_ms_avg=28.82
+PERF fps=30.0 frame_ms_avg=33.15 frame_ms_max=38.25 tris=3054 draws=42 enemies=2 heap_used_kb=1433 room=3 state=play cpu_ms_avg=20.30
+PERF fps=30.0 frame_ms_avg=33.39 frame_ms_max=35.39 tris=1767 draws=22 enemies=0 heap_used_kb=1433 room=3 state=play cpu_ms_avg=17.53
+PERF fps=30.0 frame_ms_avg=33.33 frame_ms_max=34.96 tris=2318 draws=29 enemies=0 heap_used_kb=1433 room=-1 state=play cpu_ms_avg=13.89
+PERF fps=30.0 frame_ms_avg=33.34 frame_ms_max=38.29 tris=2733 draws=34 enemies=1 heap_used_kb=1433 room=4 state=play cpu_ms_avg=19.18
+PERF fps=30.0 frame_ms_avg=33.34 frame_ms_max=38.74 tris=3425 draws=40 enemies=1 heap_used_kb=1433 room=4 state=play cpu_ms_avg=21.65
+PERF fps=30.0 frame_ms_avg=33.36 frame_ms_max=39.73 tris=3835 draws=49 enemies=1 heap_used_kb=1433 room=4 state=play cpu_ms_avg=24.72
+PERF fps=29.8 frame_ms_avg=34.23 frame_ms_max=41.56 tris=3961 draws=56 enemies=1 heap_used_kb=1437 room=4 state=play cpu_ms_avg=26.35
+PERF fps=30.0 frame_ms_avg=33.31 frame_ms_max=39.61 tris=3761 draws=53 enemies=1 heap_used_kb=1437 room=4 state=play cpu_ms_avg=25.52
+PERF fps=27.6 frame_ms_avg=35.16 frame_ms_max=44.68 tris=5431 draws=84 enemies=1 heap_used_kb=1437 room=4 state=play cpu_ms_avg=29.75
+PERF fps=30.0 frame_ms_avg=33.42 frame_ms_max=40.61 tris=3604 draws=47 enemies=1 heap_used_kb=1437 room=4 state=play cpu_ms_avg=23.85
+PERF fps=28.6 frame_ms_avg=34.18 frame_ms_max=45.01 tris=4831 draws=71 enemies=4 heap_used_kb=1437 room=4 state=play cpu_ms_avg=27.06
+PERF fps=30.0 frame_ms_avg=33.85 frame_ms_max=39.06 tris=4387 draws=62 enemies=2 heap_used_kb=1437 room=4 state=play cpu_ms_avg=28.09
+PERF fps=30.0 frame_ms_avg=34.43 frame_ms_max=44.86 tris=3357 draws=46 enemies=0 heap_used_kb=1445 room=4 state=play cpu_ms_avg=25.93
+VICTORY depth=0 level=8 kills=67 ticks=4723 damage_taken=118
+PERF fps=30.0 frame_ms_avg=33.31 frame_ms_max=39.90 tris=3357 draws=46 enemies=0 heap_used_kb=1449 room=4 state=victory cpu_ms_avg=14.68
+RUN start depth=1 level=8 seed=1338049969
+PERF fps=30.0 frame_ms_avg=38.41 frame_ms_max=737.12 tris=3066 draws=42 enemies=0 heap_used_kb=1449 room=0 state=play cpu_ms_avg=28.20
+PERF fps=30.0 frame_ms_avg=33.30 frame_ms_max=39.53 tris=2873 draws=48 enemies=1 heap_used_kb=1449 room=0 state=play cpu_ms_avg=20.31
+PERF fps=30.0 frame_ms_avg=33.30 frame_ms_max=34.89 tris=2122 draws=22 enemies=0 heap_used_kb=1453 room=-1 state=play cpu_ms_avg=15.42
+PERF fps=25.4 frame_ms_avg=35.30 frame_ms_max=50.29 tris=6462 draws=104 enemies=6 heap_used_kb=1453 room=1 state=play cpu_ms_avg=27.02
+PERF fps=30.0 frame_ms_avg=34.75 frame_ms_max=49.75 tris=3655 draws=52 enemies=2 heap_used_kb=1453 room=1 state=play cpu_ms_avg=24.69
+PERF fps=30.0 frame_ms_avg=33.76 frame_ms_max=43.63 tris=6456 draws=110 enemies=7 heap_used_kb=1453 room=1 state=play cpu_ms_avg=22.28
+PERF fps=27.2 frame_ms_avg=37.93 frame_ms_max=52.71 tris=4875 draws=71 enemies=2 heap_used_kb=1457 room=1 state=play cpu_ms_avg=32.29
+PERF fps=30.0 frame_ms_avg=33.32 frame_ms_max=43.12 tris=5813 draws=81 enemies=6 heap_used_kb=1457 room=1 state=play cpu_ms_avg=22.08
+PERF fps=28.3 frame_ms_avg=35.61 frame_ms_max=47.47 tris=5339 draws=80 enemies=4 heap_used_kb=1457 room=1 state=play cpu_ms_avg=30.92
+PERF fps=30.0 frame_ms_avg=33.54 frame_ms_max=43.73 tris=2777 draws=41 enemies=0 heap_used_kb=1457 room=1 state=play cpu_ms_avg=25.70

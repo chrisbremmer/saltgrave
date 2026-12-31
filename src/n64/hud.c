@@ -308,7 +308,7 @@ static void draw_banner(void)
   int life = banner_count > 1 ? BANNER_TICKS / 2 : BANNER_TICKS;
   bool faint = banner_age < 2 || banner_age > life - 6;
   float half = fmaxf(hud_text_width(FONT_BIG, b->title), hud_text_width(FONT_SMALL, b->sub)) * 0.5f + 12;
-  float y = 54;
+  float y = boss_lag > 0 ? 50 : 20;         // a strip at the top, clear of the fight
   gfx_rect(160 - half, y - 4, 160 + half, y + (b->sub[0] ? 33 : 20), RGBA32(6, 5, 9, faint ? 70 : 130));
   gfx_text(FONT_BIG, faint ? ST_DIM : b->style, AL_CENTER, 160, y, "%s", b->title);
   if (b->sub[0]) gfx_text(FONT_SMALL, faint ? ST_DIM : ST_GREY, AL_CENTER, 160, y + 20, "%s", b->sub);
@@ -369,5 +369,6 @@ void hud_draw(const World *w)
   draw_prompts(w);
   draw_vitals(w);
   draw_slots(w);
-  gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, SAFE_R, w->boss_slot >= 0 ? 48 : SAFE_Y, "Depth %d", w->depth + 1);
+  if (w->boss_slot < 0 && banner_count == 0)
+    gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, SAFE_R, SAFE_Y, "Depth %d", w->depth + 1);
 }

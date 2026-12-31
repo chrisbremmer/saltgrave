@@ -8,7 +8,8 @@
 #define BASE_H 0.5f                      // height of the dressed base course
 #define TORCH_H 2.05f
 #define FOUNDATION 2.5f                  // how far outer wall faces drop into the dark
-#define PX 32.0f                         // texels per metre
+#define PX 16.0f                         // texels per metre: a 64-texel texture spans two tiles,
+                                         // so it is magnified about 2x on screen and filtered smooth
 #define PILASTER_D 0.2f
 #define DARK 0x05060AFFu
 
@@ -132,7 +133,7 @@ static void map_themes(void)
 
 static void light_at(float x, float y, float z, float nx, float ny, float nz, float c[3])
 {
-  c[0] = 0.120f; c[1] = 0.145f; c[2] = 0.205f;     // what little light there is with no torch
+  c[0] = 0.150f; c[1] = 0.190f; c[2] = 0.295f;     // what little light there is with no torch
   for (int i = 0; i < torch_n; i++) {
     const Torch *t = &torches[i];
     float dx = t->pos.x - x, dy = t->pos.y - y, dz = t->pos.z - z;
@@ -248,6 +249,8 @@ static void quad(BVert a, BVert b, BVert c, BVert d)
 
 // ---- Geometry -----------------------------------------------------------------
 
+static float face_px = PX;               // texels per metre for vertical faces being built
+
 static V3 face_pos(const Face *f, float t, float y)
 {
   return f->axis == 0 ? v3(f->ox, y, f->oz - t) : v3(f->ox + t, y, f->oz);
@@ -259,12 +262,15 @@ static void face_quad(const Face *f, float t0, float t1, float y0, float y1, flo
 {
   float nx = f->axis == 0 ? 1.0f : 0.0f, nz = 1.0f - nx;
   const float ts[4] = {t0, t1, t1, t0}, ys[4] = {y0, y0, y1, y1};
+  // The texture runs on across neighbouring tiles: odd tiles start half way along it.
+  float along = f->axis == 0 ? f->oz : f->ox;
+  float u0 = fmodf(floorf(along / TILE_SIZE + 0.001f) * TILE_SIZE * face_px, 64.0f);
   BVert v[4];
   for (int i = 0; i < 4; i++) {
     V3 p = face_pos(f, ts[i], ys[i]);
     float g = i < 2 ? g0 : g1;
     uint32_t c = g < 0.0f ? 0x000000FFu : bake(p.x, p.y, p.z, nx, 0, nz, g);
-    v[i] = mk(p.x, p.y, p.z, nx, 0, nz, c, ts[i] * PX, (v_top - ys[i]) * PX);
+    v[i] = mk(p.x, p.y, p.z, nx, 0, nz, c, u0 + ts[i] * face_px, (v_top - ys[i]) * face_px);
   }
   quad(v[0], v[1], v[2], v[3]);
 }
@@ -275,7 +281,8 @@ static void top_quad(float x0, float z0, float x1, float z1, float y, float gain
   const float cx[4] = {x0, x1, x1, x0}, cz[4] = {z1, z1, z0, z0};
   BVert v[4];
   for (int i = 0; i < 4; i++) {
-    uint32_t c = gain <= 0.0f ? DARK : bake(cx[i], y, cz[i], 0, 1, 0, gain);
+    // High tops are lit as if at chest height: the torches hang below them.
+    uint32_t c = gain <= 0.0f ? DARK : bake(cx[i], fminf(y, 0.9f), cz[i], 0, 1, 0, gain);
     v[i] = mk(cx[i], y, cz[i], 0, 1, 0, c, (cx[i] - x0) * PX, (cz[i] - z0) * PX);
   }
   quad(v[0], v[1], v[2], v[3]);
@@ -295,16 +302,19 @@ static void floor_tile(int x, int z, bool water)
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
   float y = water ? -0.03f : 0.0f;
   float gain = water ? 1.3f : 1.0f;
-  float px = water ? 16.0f : PX;
-  uint32_t h = hash2(x, z);
+  float px = water ? 8.0f : PX;
+  // Each texture covers a 2x2 block of tiles, and whole blocks are mirrored at
+  // random so the paving does not repeat in an obvious grid.
+  uint32_t h = hash2(x >> 1, z >> 1);
   bool flip_u = !water && (h & 1), flip_v = !water && (h & 2);
+  float span = 2 * TILE_SIZE * px;
   BVert g[3][3];
   for (int j = 0; j < 3; j++) {
     for (int i = 0; i < 3; i++) {
       float vx = x0 + i * 1.0f, vz = z0 + j * 1.0f;
-      float u = i * px, v = j * px;
-      if (flip_u) u = 2 * px - u;
-      if (flip_v) v = 2 * px - v;
+      float u = ((x & 1) * 2 + i) * px, v = ((z & 1) * 2 + j) * px;
+      if (flip_u) u = span - u;
+      if (flip_v) v = span - v;
       g[j][i] = mk(vx, y, vz, 0, 1, 0, bake(vx, y, vz, 0, 1, 0, gain * floor_ao(vx, vz)), u, v);
     }
   }
@@ -317,6 +327,7 @@ static void floor_tile(int x, int z, bool water)
 static void wall_side(const Face *f, float lo, float h, int wall_mat, bool pilaster)
 {
   bool tall = h > 2.0f;
+  face_px = wall_mat == MAT_WALL_B ? 24.0f : PX;       // the ossuary wall is finer work
   if (cur_mat == wall_mat) {
     if (lo < 0.0f) {                                     // foundation dropping into the void
       face_quad(f, 0, 2, lo, 0, -1, 0.5f, h);
@@ -348,6 +359,7 @@ static void wall_side(const Face *f, float lo, float h, int wall_mat, bool pilas
       }
     }
   }
+  face_px = PX;
 }
 
 static void wall_tile(int x, int z)
@@ -360,7 +372,7 @@ static void wall_tile(int x, int z)
   if (hx < h) wall_side(&(Face){0, x1, z1}, void_x ? -FOUNDATION : hx, h, wall_mat, torch_face[z][x] & 1);
   if (hz < h) wall_side(&(Face){1, x0, z1}, void_z ? -FOUNDATION : hz, h, wall_mat, torch_face[z][x] & 2);
   if (cur_mat != MAT_TRIM) return;
-  top_quad(x0, z0, x1, z1, h, h > 2.0f ? 0.0f : 0.72f);
+  top_quad(x0, z0, x1, z1, h, h > 2.0f ? 0.26f : 0.72f);
 
   // Gate posts: where a low wall meets a doorway it rises into a squared pier.
   if (h < 2.0f) {
@@ -474,7 +486,22 @@ static void place_torches(void)
     for (int x = 0; x < MAP_W; x++)
       if (level_tile(lv, x, z) == T_WATER) { wx += x + 0.5f; wz += z + 0.5f; wn++; }
   if (wn) add_torch(v3(wx / wn * TILE_SIZE, 0.6f, wz / wn * TILE_SIZE), 0, (const float[3]){0.10f, 0.55f, 0.60f}, 9.0f, false, false);
-  add_torch(v3(lv->chest_pos.x, 1.2f, lv->chest_pos.z), 0, (const float[3]){0.9f, 0.7f, 0.25f}, 5.0f, false, false);
+  add_torch(v3(lv->chest_pos.x, 1.2f, lv->chest_pos.z), 0, (const float[3]){1.0f, 0.78f, 0.30f}, 6.0f, false, false);
+  // Cold light falls through the broken vaults onto the middle of each room,
+  // so the floor where the fighting happens is never left to the hero's glow.
+  static const float moon[3] = {0.34f, 0.50f, 0.78f};
+  for (int i = 0; i < lv->room_count; i++) {
+    const Room *r = &lv->rooms[i];
+    if (i == lv->boss_room) continue;                    // the chancel has its own fire
+    float w = (r->x1 - r->x0 + 1) * TILE_SIZE, d = (r->z1 - r->z0 + 1) * TILE_SIZE;
+    float cx = (r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, cz = (r->z0 + r->z1 + 1) * 0.5f * TILE_SIZE;
+    int n = fmaxf(w, d) > 15.0f ? 2 : 1;
+    for (int k = 0; k < n; k++) {
+      float t = n == 1 ? 0.0f : (k == 0 ? -0.22f : 0.22f);
+      float px = cx + (w >= d ? t * w : 0.0f), pz = cz + (w >= d ? 0.0f : t * d);
+      add_torch(v3(px, 3.6f, pz), 0, moon, fminf(w, d) * 0.5f + 3.2f, false, false);
+    }
+  }
 }
 
 static void place_props(void)

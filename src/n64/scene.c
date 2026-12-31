@@ -229,7 +229,7 @@ static void draw_player(const World *w)
   root = xf_mul(root, xf_scale(scale, scale, scale));
 
   color_t tint = NO_TINT;
-  if (p->hurt_flash > 0) tint = RGBA32(255, 60, 40, 200);
+  if (p->hurt_flash > 4) tint = RGBA32(255, 70, 50, 110);
   else if (p->state == PS_DODGE) tint = RGBA32(255, 170, 80, 90);
   else if (p->heal_ticks > 0) tint = RGBA32(120, 255, 120, 70);
   else if (p->state == PS_DEAD) tint = RGBA32(30, 20, 30, (int)(170 * fall));
@@ -253,16 +253,17 @@ V3 scene_enemy_head(const Enemy *e)
 
 static color_t enemy_tint(const Enemy *e)
 {
-  if (e->hit_flash > 0) return RGBA32(255, 255, 255, 215);
-  if (e->state == ES_WINDUP) {
+  bool big = e->elite || e->type == EN_BOSS;
+  if (e->hit_flash > 2) return RGBA32(255, 238, 205, 130);       // two or three frames of warm white
+  if (e->state == ES_WINDUP) {                                   // the floor telegraph carries the warning
     float k = (float)e->state_t / (float)maxi(1, enemy_windup_ticks(e));
-    int a = (int)(60 + 130 * k * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
-    return RGBA32(255, 60, 30, a);
+    int a = (int)(24 + 66 * k * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
+    return RGBA32(255, 130, 40, a);
   }
   if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 80);
-  if (e->burn_t > 0) return RGBA32(255, 130, 30, 90);
+  if (e->burn_t > 0) return RGBA32(255, 130, 30, big ? 32 : 64);
   if (e->type == EN_BOSS && e->phase) return RGBA32(60, 255, 210, 55);
-  if (e->elite) return RGBA32(255, 200, 60, 70);
+  if (e->elite) return RGBA32(255, 200, 60, 40);
   return NO_TINT;
 }
 
@@ -704,7 +705,7 @@ static void draw_exit(const World *w)
   float charge = sat(w->exit_charge / 45.0f);
   float pulse = 0.7f + 0.3f * fm_sinf(time_s * 5.0f);
   decal(MESH_DISC_SOFT, c, 0, 1.6f, 1.6f, RGBA32(40, 220, 200, (int)(110 + 120 * charge)));
-  decal(MESH_RING, c, time_s * 1.5f, 1.5f, 1.5f, RGBA32(120, 255, 235, (int)(230 * pulse)));
+  decal(MESH_RING, c, time_s * 1.5f, 1.5f, 1.5f, RGBA32(120, 255, 235, (int)(180 * pulse)));
   decal(MESH_RING, c, -time_s * 2.5f, 1.5f * (1.0f - charge) + 0.1f, 1.5f * (1.0f - charge) + 0.1f,
         RGBA32(255, 255, 255, (int)(200 * charge)));
   Xf beam = xf_mul(xf_translate(c.x, 0, c.z), xf_mul(xf_rot_y(time_s), xf_scale(1.2f, 5.0f + 3.0f * charge, 1.2f)));

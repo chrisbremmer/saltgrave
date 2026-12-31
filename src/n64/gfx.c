@@ -125,7 +125,9 @@ static void load_font(int id, const char *path)
 
 void gfx_init(void)
 {
-  display_init(RESOLUTION_320x240, DEPTH_16_BPP, FB_COUNT, GAMMA_NONE, FILTERS_RESAMPLE);
+  // The video interface resolves the renderer's edge anti-aliasing and removes
+  // its dither pattern; both are done by the display hardware at no frame cost.
+  display_init(RESOLUTION_320x240, DEPTH_16_BPP, FB_COUNT, GAMMA_NONE, FILTERS_RESAMPLE_ANTIALIAS_DEDITHER);
   rdpq_init();
   t3d_init((T3DInitParams){});
   viewport = t3d_viewport_create_buffered(FB_COUNT);
@@ -286,7 +288,11 @@ void gfx_render_world(void (*draw_level)(void))
   //    glow and any spell flashes added on top.
   t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_ADD);
   rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
-  set_fog(true);
+  // No fog here: fog with anti-aliasing forces the two-cycle pipeline, which
+  // would double the cost of the floor that fills the whole screen. The level
+  // fades into the dark through its baked light instead.
+  set_fog(false);
+  rdpq_mode_antialias(AA_REDUCED);
   t3d_light_set_ambient(black);
   for (int i = 0; i < light_n; i++)
     t3d_light_set_point(i, lights[i].color, &lights[i].pos, lights[i].size, false);
@@ -309,6 +315,7 @@ void gfx_render_world(void (*draw_level)(void))
   // 3. Characters and props: lit, and pulled toward the tint colour by its alpha
   //    (hit flashes, telegraph pulses, elite auras).
   t3d_state_set_lighting_mode(T3D_LIGHTING_MODE_MUL);
+  rdpq_mode_antialias(AA_STANDARD);
   rdpq_mode_zbuf(true, true);
   rdpq_mode_blender(0);
   rdpq_mode_combiner(RDPQ_COMBINER2((TEX0, 0, SHADE, 0), (0, 0, 0, SHADE),
