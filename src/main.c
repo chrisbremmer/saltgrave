@@ -8,6 +8,8 @@
 // Built with AUTOPLAY=1 the game needs no controller: a bot plays, and frame
 // timings are written to the debug log for profiling in an emulator.
 #include <libdragon.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include "n64/gfx.h"
 #include "n64/levelmesh.h"
 #include "n64/scene.h"
@@ -61,6 +63,43 @@ static Bot bot;
 static bool legendary_shown;
 #endif
 
+// Built with SHOTS=1 the bot plays one fixed-seed run at one tick per frame
+// and chosen frames are dumped to the debug log: first a tour of every room,
+// then the title, the run itself, the inventory, victory, and a forced death.
+// The rules are deterministic, so the same frames come out of every build and
+// two builds can be compared picture by picture.
+#if SHOTS
+#define SHOT_SEED 0x5A17u
+#define TOUR_FRAMES 6              // frames spent on each stop of the room tour
+#define SHOT_EVERY 200             // ticks between gameplay shots
+static char shot_name[40];
+static bool shot_pending, shots_done, inv_shot_done, boss_shot_done;
+static int shot_no, shot_run, boss_ticks;
+
+__attribute__((format(printf, 1, 2)))
+static void shot(const char *fmt, ...)
+{
+  char label[28];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(label, sizeof(label), fmt, ap);
+  va_end(ap);
+  snprintf(shot_name, sizeof(shot_name), "%02d-%s", ++shot_no, label);
+  shot_pending = true;
+}
+
+static int tour_stops(void) { return world.level.room_count * 2; }
+
+// Each room is seen twice: its far corner, where the tall walls meet, and its middle.
+static V3 tour_focus(int stop)
+{
+  const Room *r = &world.level.rooms[stop / 2];
+  float x = stop % 2 ? (r->x0 + r->x1 + 1) * 0.5f : r->x0 + 2.2f;
+  float z = stop % 2 ? (r->z0 + r->z1 + 1) * 0.5f : r->z0 + 2.2f;
+  return v3(x * TILE_SIZE, 0.9f, z * TILE_SIZE);
+}
+#endif
+
 static void set_state(GameState next)
 {
   state = next;
@@ -78,6 +117,9 @@ static int heap_used_kb(void)
 
 static void save_profile(void)
 {
+#if SHOTS
+  return;                          // a screenshot run never touches the save
+#endif
   if (savefile_write(&profile)) debugf("SAVE ok seq=%lu\n", (unsigned long)savefile_seq());
   else debugf("SAVE skipped: no eeprom\n");
 }
@@ -93,6 +135,9 @@ static void checkpoint(void)
 static void start_run(void)
 {
   uint32_t seed = frame_no * 2654435761u + profile.kills + profile.deaths;
+#if SHOTS
+  seed = SHOT_SEED + profile.depth;
+#endif
   world_init(&world, &profile, seed);
   scene_reset(&world);
   fx_reset();
@@ -106,6 +151,9 @@ static void start_run(void)
 #if AUTOPLAY
   bot_init(&bot, seed, 90);
 #endif
+#if SHOTS
+  if (shot_run == 1) bot_init(&bot, seed, 0);   // the second run exists to be lost
+#endif
   debugf("RUN start depth=%d level=%d seed=%lu\n", world.depth, world.player.level, (unsigned long)seed);
   set_state(GS_PLAY);
 }
@@ -114,6 +162,9 @@ static void open_title(void)
 {
   Profile saved;
   bool have = savefile_load(&saved);
+#if SHOTS
+  have = false;                    // always the same fresh character
+#endif
   if (have) {
     profile = saved;
     debugf("LOAD ok level=%d depth=%d\n", saved.level, saved.depth);
@@ -191,6 +242,20 @@ static void sim_tick(void)
   hud_tick(&world);
   anim_time += TICK_DT;
 
+#if SHOTS
+  if (state == GS_PLAY && shot_run == 0) {
+    if (world.tick % SHOT_EVERY == SHOT_EVERY / 2) shot("play-t%04lu", (unsigned long)world.tick);
+    if (!boss_shot_done && world.boss_slot >= 0 && ++boss_ticks == 75) {
+      boss_shot_done = true;
+      shot("boss-arrives");
+    }
+    if (!inv_shot_done && world.tick == 1500) open_inventory();
+  } else if (state == GS_PLAY) {
+    if (world.tick == 150) shot("second-run-depth-2");
+    if (world.tick >= 240 && world.player.hp > 1) world.player.hp = 1;
+  }
+#endif
+
   // The camera eases after the hero, and leans in when a run ends.
   const Player *p = &world.player;
   cam.x += (p->pos.x - cam.x) * 0.24f;
@@ -244,7 +309,18 @@ static void update(float dt)
   switch (state) {
     case GS_TITLE:
       title_time += dt;
-#if AUTOPLAY
+#if SHOTS
+      if (state_frames <= tour_stops() * TOUR_FRAMES) {
+        if (state_frames % TOUR_FRAMES == 0) {
+          int stop = state_frames / TOUR_FRAMES - 1;
+          shot("room%d-%s", stop / 2 + 1, stop % 2 ? "middle" : "corner");
+        }
+      } else if (state_frames == tour_stops() * TOUR_FRAMES + 30) {
+        shot("title");
+      } else if (state_frames >= tour_stops() * TOUR_FRAMES + 40) {
+        title_choice(TITLE_NEW);
+      }
+#elif AUTOPLAY
       if (state_frames >= AUTO_TITLE_FRAMES) title_choice(savefile_load(&profile) ? TITLE_CONTINUE : TITLE_NEW);
 #else
       title_choice(ui_title_update(m));
@@ -252,6 +328,9 @@ static void update(float dt)
       break;
 
     case GS_INTRO:
+#if SHOTS
+      if (state_frames == 45) shot("intro");
+#endif
 #if AUTOPLAY
       if (state_frames >= AUTO_TITLE_FRAMES) start_run();
 #else
@@ -268,6 +347,12 @@ static void update(float dt)
       break;
 
     case GS_INVENTORY:
+#if SHOTS
+      if (state_frames == 30 && !inv_shot_done) {
+        inv_shot_done = true;
+        shot("inventory");
+      }
+#endif
 #if AUTOPLAY
       if (state_frames >= AUTO_TITLE_FRAMES) close_inventory();
 #else
@@ -278,7 +363,16 @@ static void update(float dt)
     case GS_DEAD:
     case GS_VICTORY:
       simulate(dt);                          // keeps the death and exit animations moving
-#if AUTOPLAY
+#if SHOTS
+      if (state_frames == 100) shot(state == GS_DEAD ? "death" : "victory");
+      if (state_frames == 104 && shot_run == 0) {
+        shot_run = 1;                        // one more run, to see the death screen
+        start_run();
+      } else if (state_frames == 104 && !shots_done) {
+        shots_done = true;
+        debugf("SHOTS done\n");
+      }
+#elif AUTOPLAY
       if (state_frames >= AUTO_SCREEN_FRAMES) start_run();
 #else
       if (state_frames > END_SCREEN_LOCK && (m->ok || m->start)) {
@@ -319,11 +413,18 @@ static void draw(void)
     ui_intro_draw(state_frames);
   } else if (state == GS_TITLE) {
     V3 focus = ui_title_focus(&world.level, title_time);
+    bool menu = true;
+#if SHOTS
+    if (state_frames <= tour_stops() * TOUR_FRAMES) {
+      focus = tour_focus((state_frames - 1) / TOUR_FRAMES);
+      menu = false;
+    }
+#endif
     gfx_camera(focus, 1.0f);
     levelmesh_set_focus(v2(focus.x, focus.z));
     scene_draw(&world, title_time);
     render(false);
-    ui_title_draw(title_time, savefile_available());
+    if (menu) ui_title_draw(title_time, savefile_available());
   } else {
     V3 shake = fx_shake();
     gfx_camera(v3(cam.x + shake.x, cam.y + shake.y, cam.z + shake.z), cam_zoom);
@@ -378,7 +479,9 @@ int main(void)
   dfs_init(DFS_DEFAULT_LOCATION);
   joypad_init();
   gfx_init();
+#if !SHOTS
   display_set_fps_limit(TICK_HZ);
+#endif
   levelmesh_init();
   sound_init();
   hud_init();
@@ -399,6 +502,9 @@ int main(void)
 
   for (;;) {
     float dt = display_get_delta_time();
+#if SHOTS
+    dt = TICK_DT;                    // exactly one tick per frame, whatever the frame rate
+#endif
     frame_no++;
     state_frames++;
 
@@ -408,6 +514,12 @@ int main(void)
     sound_frame();
     savefile_frame();
 
+#if SHOTS
+    if (shot_pending) {
+      shot_pending = false;
+      gfx_end_capture(shot_name);
+    } else
+#endif
     gfx_end();
 
     // Frame time is the whole period, limiter included, so a dropped frame

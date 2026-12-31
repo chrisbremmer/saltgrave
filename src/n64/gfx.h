@@ -62,6 +62,11 @@ void gfx_render_world(void (*draw_level)(void));
 // For screens with no 3D scene: attach and clear only.
 void gfx_render_blank(color_t color);
 void gfx_end(void);
+#if SHOTS
+// Like gfx_end(), but first writes the finished frame to the debug log as
+// base64 text between "SHOT begin <name>" and "SHOT end" lines.
+void gfx_end_capture(const char *name);
+#endif
 
 int gfx_draw_count(void);     // meshes submitted last frame
 int gfx_tri_count(void);      // triangles submitted last frame (before culling)

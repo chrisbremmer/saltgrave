@@ -1,0 +1,73 @@
+# Saltgrave
+
+An original action RPG for the Nintendo 64, built as a real `.z64` ROM. The
+target is the MiSTer N64 FPGA core and original hardware; development happens
+in the ares emulator.
+
+## Hard constraints
+
+- 320x240, 30 frames per second, 4 MB of RAM as the baseline (Expansion Pak optional).
+- Open-source toolchain only. Everything shipped is original to the project.
+- The visual bar is `docs/ART_BIBLE.md`. Read it before any art, effects or UI work.
+- ares is not timing-accurate. Numbers measured in it are emulator numbers:
+  never report them as hardware performance.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `./build.sh` | Build `saltgrave.z64` in the pinned Docker toolchain |
+| `./build.sh AUTOPLAY=1` | Build a ROM that plays itself and logs `PERF` lines |
+| `make -f tests/Makefile` | Host tests for the game rules (must stay at 0 failed) |
+| `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
+| `scripts/shots.sh LABEL` | Build, run and decode a fixed 41-frame tour into `shots/LABEL/` (3 minutes) |
+| `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
+| `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
+| `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
+| `python3 tools/preview.py OUT.png [RIG...]` | Software render of the character rigs (needs Pillow) |
+
+## Layout and ownership
+
+| Path | Contents | Rule |
+| --- | --- | --- |
+| `src/game/` | Rules: combat, enemies, loot, levels, saves | Pure C, no SDK includes, deterministic; every change needs a host test |
+| `src/n64/` | Rendering, level geometry, animation, effects, HUD, menus, sound, input | Reads the rules, never changes them |
+| `tools/` | Generators for meshes, textures, fonts and audio | Standard-library Python; run inside the build |
+| `tests/` | Host tests and the balance simulator | |
+
+Two writers must never work in the same one of these areas at once.
+
+## Working loop
+
+1. Change one thing.
+2. Rules change: run the host tests. Presentation change: run `scripts/shots.sh`
+   and compare against the previous label. Look at the pictures before claiming
+   an improvement.
+3. Build all three ROMs with zero warnings (`-Werror` is on).
+4. Commit and push to `origin main`. Small verified steps.
+
+## Reviewers
+
+Three read-only agents live in `.claude/agents/`. Use them at checkpoints, not
+continuously, and never more than three agents at once without asking the user.
+
+- `art-critic`: judges a `shots/` set against the art bible. Run after an art pass.
+- `n64-hardware-reviewer`: checks rendering and memory choices against real
+  hardware limits. Run before relying on a new rendering technique.
+- `playtest-analyst`: reads simulator and autoplay output for pacing and
+  balance. Run after changing combat numbers, enemies or loot.
+
+## Things that have already cost time
+
+- The SDK is the Reality Dev Kit (`n64brew/realitydevkit`, branch `preview`),
+  the continuation of libdragon. The include is still `<libdragon.h>`.
+- Tiny3D front faces are counter-clockwise seen from outside.
+- Call `t3d_matrix_push_pos(1)` once, then `t3d_matrix_set(mat, true)` per object.
+- One `t3d_vert_load` takes at most 70 vertices.
+- Text needs `rdpq_set_mode_standard()` first; `gfx_text` does this itself.
+- Meshes are authored at 64 units per metre and drawn at 16 (`WORLD_SCALE`).
+- The camera looks toward (+x, +z): screen-up on the floor is (-1, -1), screen-right is (1, -1).
+- ares writes save files to disk about every 30 seconds; killing it sooner
+  loses the latest save and looks like a save bug.
+- `shots/` frames are the raw framebuffer. The console's video filter
+  (resampling, anti-aliasing, de-dithering) is not applied to them.

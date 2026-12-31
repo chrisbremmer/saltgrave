@@ -142,6 +142,8 @@ void gfx_init(void)
   load_font(FONT_TITLE, "rom:/font_title.font64");
 }
 
+static surface_t *cur_fb;         // the framebuffer being drawn this frame
+
 // ---- Frame collection ---------------------------------------------------------
 
 void gfx_begin(void)
@@ -273,7 +275,8 @@ void gfx_render_world(void (*draw_level)(void))
   t3d_vec3_norm(&key_dir);
   t3d_vec3_norm(&rim_dir);
 
-  rdpq_attach(display_get(), display_get_zbuf());
+  cur_fb = display_get();
+  rdpq_attach(cur_fb, display_get_zbuf());
   t3d_frame_start();
   t3d_viewport_attach(&viewport);
   t3d_screen_clear_color(RGBA32(5, 8, 12, 0xFF));
@@ -341,7 +344,8 @@ void gfx_render_world(void (*draw_level)(void))
 
 void gfx_render_blank(color_t color)
 {
-  rdpq_attach(display_get(), display_get_zbuf());
+  cur_fb = display_get();
+  rdpq_attach(cur_fb, display_get_zbuf());
   rdpq_clear(color);
   stat_draws = 0;
   stat_tris = 0;
@@ -351,6 +355,36 @@ void gfx_end(void)
 {
   rdpq_detach_show();
 }
+
+#if SHOTS
+void gfx_end_capture(const char *name)
+{
+  static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  rdpq_detach_wait();                        // the RDP has finished drawing into cur_fb
+  const surface_t *fb = cur_fb;
+  debugf("SHOT begin %s %d %d\n", name, fb->width, fb->height);
+  char line[448];
+  for (int y = 0; y < fb->height; y++) {
+    const uint8_t *row = (const uint8_t *)UncachedAddr(fb->buffer) + y * fb->stride;
+    int bytes = fb->width * 2;
+    for (int half = 0; half < 2; half++) {   // half a row per line keeps lines short
+      const uint8_t *p = row + half * (bytes / 2);
+      int n = bytes / 2, o = 0;
+      for (int i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? p[i + 1] : 0) << 8 | (i + 2 < n ? p[i + 2] : 0);
+        line[o++] = B64[v >> 18];
+        line[o++] = B64[(v >> 12) & 63];
+        line[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '=';
+        line[o++] = i + 2 < n ? B64[v & 63] : '=';
+      }
+      line[o] = 0;
+      debugf("S:%s\n", line);
+    }
+  }
+  debugf("SHOT end\n");
+  display_show(cur_fb);
+}
+#endif
 
 int gfx_draw_count(void) { return stat_draws; }
 int gfx_tri_count(void) { return stat_tris; }

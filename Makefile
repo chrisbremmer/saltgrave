@@ -2,9 +2,16 @@
 #
 #   ./build.sh               -> saltgrave.z64
 #   ./build.sh AUTOPLAY=1    -> saltgrave-autoplay.z64 (plays itself, logs performance)
+#   ./build.sh SHOTS=1       -> saltgrave-shots.z64 (plays a fixed run and dumps frames;
+#                               use scripts/shots.sh, which also builds the sheets)
 AUTOPLAY ?= 0
+SHOTS ?= 0
 
-ifeq ($(AUTOPLAY),1)
+ifeq ($(SHOTS),1)
+override AUTOPLAY := 1
+BUILD_DIR = build/shots
+ROM       = saltgrave-shots
+else ifeq ($(AUTOPLAY),1)
 BUILD_DIR = build/autoplay
 ROM       = saltgrave-autoplay
 else
@@ -24,7 +31,7 @@ N64_ROM_TITLE      = "SALTGRAVE"
 N64_ROM_SAVETYPE   = eeprom4k
 N64_ROM_REGIONFREE = 1
 
-N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY)
+N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY) -DSHOTS=$(SHOTS)
 
 src  = $(wildcard src/*.c) $(wildcard src/game/*.c) $(wildcard src/n64/*.c)
 objs = $(src:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/$(GEN)/meshes.o
@@ -73,7 +80,7 @@ $(BUILD_DIR)/$(ROM).elf: $(objs)
 $(ROM).z64: $(BUILD_DIR)/$(ROM).dfs
 
 clean:
-	rm -rf build saltgrave.z64 saltgrave-autoplay.z64
+	rm -rf build saltgrave.z64 saltgrave-autoplay.z64 saltgrave-shots.z64
 
 -include $(objs:.o=.d)
 
