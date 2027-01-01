@@ -89,8 +89,10 @@ continuously, and never more than three agents at once without asking the user.
   +x and +z sides of a room are the ones between the camera and the hero.
 - ares writes save files to disk about every 30 seconds; killing it sooner
   loses the latest save and looks like a save bug.
-- A telegraph must be as wide as the rules' hit. Review 5 asked for a 0.9 m
-  charge lane where the rules hit 1.9 m; the lane follows the rules.
+- A telegraph must cover exactly what the rules hit, by one convention: the
+  hero is hit when his centre is inside the outline. A charge hits at
+  `enemy_radius + PLAYER_RADIUS + 0.15` from its axis (2.8 m across for a
+  normal brute) and runs about 8.8 m or to a wall.
 - `levelmesh.c` `tile_mats` must list every material `build_tile` emits for a
   tile type, or that material silently does not draw.
 - `shots/` frames are the raw framebuffer. The console's video filter
