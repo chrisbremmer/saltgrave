@@ -235,6 +235,7 @@ def tex_floor_b(path):
                 col = ramp(slate, v + (0.09 if (lx == 1 or ly == 1) else -0.09))
             elif 10.0 <= d < 12.5 or d < 2.5 or (edge in (4, 5) and d > 16):
                 col = ramp(ochre, v + 0.12 - (0.25 if k > 0.66 else 0.0))    # worn inlay
+                col = tuple(a * 0.68 + b * 0.32 for a, b in zip(col, ramp(slate, v - 0.04)))   # sunk into the stone
             else:
                 col = ramp(slate, v - 0.04)
             c.put(x, y, col)
@@ -309,7 +310,7 @@ def tex_wall_b(path):
     S = 64
     c = Canvas(S)
     n1, n2 = value_noise(S, S, 16, rnd), value_noise(S, S, 4, rnd)
-    bone = [(0.0, (30, 24, 20)), (0.4, (120, 104, 82)), (0.75, (196, 180, 148)), (1.0, (236, 226, 198))]
+    bone = [(0.0, (30, 24, 20)), (0.4, (106, 94, 76)), (0.75, (164, 152, 128)), (1.0, (196, 188, 166))]
     for y in range(S):
         for x in range(S):
             c.put(x, y, ramp(STONE, 0.10 + (n2[y * S + x] - 0.5) * 0.08))
@@ -339,6 +340,42 @@ def tex_wall_b(path):
                         v -= 0.22
                     c.put(x0 + sx, y0 + sy - 2, ramp(bone, v))
     weather(c, rnd, n1, n2, moss=0.3, salt=20, cracks=0)
+    c.save(path)
+
+
+def tex_wall_c(path):
+    """The ossuary's plain panel: dressed ashlar round an arched niche that
+    holds one skull. Drawn with texels 8 to 56 across a 2 m bay."""
+    rnd = random.Random(2357)
+    S = 64
+    c = Canvas(S)
+    n1, n2 = value_noise(S, S, 16, rnd), value_noise(S, S, 4, rnd)
+    for y in range(S):
+        for x in range(S):
+            course = y // 16
+            lx, ly = (x + (16 if course % 2 else 0)) % 32, y % 16
+            v = 0.46 + (n1[y * S + x] - 0.5) * 0.20 + (n2[y * S + x] - 0.5) * 0.12
+            if lx == 0 or ly == 0:
+                v = 0.14
+            elif lx == 1 or ly == 1:
+                v += 0.09
+            elif lx == 31 or ly == 15:
+                v -= 0.11
+            # The niche: straight sides under a round head, in a dressed surround.
+            dx = abs(x - 31.5)
+            d = dx - 11.0 if y >= 32 else math.hypot(dx, y - 32) - 11.0
+            d = max(d, y - 52.0)
+            if d < 0:
+                v = 0.06 + max(0, y - 40) * 0.008
+            elif d < 3:
+                v = 0.68 - d * 0.06 if y < 52 else 0.80
+            c.put(x, y, ramp(STONE, v))
+    bone = [(0.0, (30, 24, 20)), (0.4, (96, 84, 68)), (0.75, (150, 138, 116)), (1.0, (182, 174, 152))]
+    for sy, line in enumerate(SKULL[:15]):
+        for sx, ch in enumerate(line):
+            if ch == '#':
+                c.put(24 + sx, 37 + sy, ramp(bone, 0.72 - sy * 0.025))
+    weather(c, rnd, n1, n2, moss=0.3, salt=20, cracks=2)
     c.save(path)
 
 
@@ -394,6 +431,14 @@ def tex_water(path):
             bend = lean if length // 4 <= j < length - length // 3 else 0
             g.add(x + bend, y + j, lift * k)
             g.add(x + bend + 1, y + j, -0.26 * lift * k)         # the trough beside the crest
+    # A second, fainter set crossing at about 60 degrees on the water (the texels
+    # are twice as long as wide there, so the slope here is shallow).
+    for x, y, length, lift in ((4, 26, 11, 52), (17, 9, 8, 40), (24, 14, 13, 46), (9, 3, 5, 34)):
+        for j in range(length):
+            k = math.sin(math.pi * (j + 0.5) / length)
+            yy = y + int(round(j * 0.3))
+            g.add(x + j, yy, lift * k)
+            g.add(x + j, yy + 1, -0.26 * lift * k)
     g.save(path)
 
 
@@ -406,38 +451,43 @@ def tex_seal(path):
     n1, n2 = value_noise(S, S, 16, rnd), value_noise(S, S, 4, rnd)
     ochre = [(0.0, (70, 46, 16)), (0.5, (150, 106, 40)), (1.0, (214, 172, 84))]
     verd = [(0.0, (10, 30, 34)), (0.5, (30, 82, 84)), (1.0, (76, 138, 140))]
+    def sample(x, y, fx, fy):
+        dx, dy = fx - 31.5, fy - 31.5
+        across, down = (dx - dy) * 0.7071, (dx + dy) * 0.7071    # as seen on screen
+        r = math.hypot(dx, dy)
+        v = 0.62 + (n1[y * S + x] - 0.5) * 0.10 + (n2[y * S + x] - 0.5) * 0.06
+        col = ramp(STONE, v)                                     # the same stone as the trim round it
+        swell = down + 2.0 * math.sin(across * 0.36)
+        edge = min(x, S - 1 - x, y, S - 1 - y)
+        if r >= 31.0:
+            if edge == 0 or (r > 33.0 and (x in (31, 32) or y in (31, 32))):
+                col = ramp(STONE, 0.14)                          # joints: the seal spans four slabs
+        elif 24.5 <= r < 29.5:
+            col = ramp(verd, v - 0.05)
+            if int((math.atan2(dy, dx) + math.pi) * 8 / math.pi) % 2 and 26.0 <= r < 28.0:
+                col = ramp(ochre, v)                             # studs round the ring
+        elif 22.5 <= r < 24.5 or 29.5 <= r < 31.0:
+            col = ramp(STONE, 0.12)
+        elif swell > 2.0:                                        # the sea, in bands
+            col = ramp(verd, v - 0.32) if (swell - 2.0) % 7.0 < 3.0 else ramp(verd, v + 0.04)
+            if r < 10.5 and (swell - 2.0) % 7.0 >= 3.0:
+                col = ramp(ochre, v - 0.22)                      # the sun, seen under it
+        elif r < 10.5:
+            col = ramp(ochre, v - 0.04)
+        elif r < 12.5:
+            col = ramp(STONE, 0.14)
+        elif r < 21.0:                                           # five rays above the water
+            a = math.atan2(-down, across)
+            off = abs((a / (math.pi / 4)) - round(a / (math.pi / 4))) * (math.pi / 4)
+            if off * r < 3.6 * (1.0 - (r - 12.5) / 10.0):
+                col = ramp(ochre, v - 0.08)
+        return col
+
     for y in range(S):
         for x in range(S):
-            dx, dy = x - 31.5, y - 31.5
-            across, down = (dx - dy) * 0.7071, (dx + dy) * 0.7071    # as seen on screen
-            r = math.hypot(dx, dy)
-            v = 0.62 + (n1[y * S + x] - 0.5) * 0.18 + (n2[y * S + x] - 0.5) * 0.10
-            col = ramp(STONE, v)                                     # the same stone as the trim round it
-            swell = down + 2.0 * math.sin(across * 0.36)
-            edge = min(x, S - 1 - x, y, S - 1 - y)
-            if r >= 31.0:
-                if edge == 0 or (r > 33.0 and (x in (31, 32) or y in (31, 32))):
-                    col = ramp(STONE, 0.14)                          # joints: the seal spans four slabs
-            elif 24.5 <= r < 29.5:
-                col = ramp(verd, v - 0.05)
-                if int((math.atan2(dy, dx) + math.pi) * 8 / math.pi) % 2 and 26.0 <= r < 28.0:
-                    col = ramp(ochre, v)                             # studs round the ring
-            elif 22.5 <= r < 24.5 or 29.5 <= r < 31.0:
-                col = ramp(STONE, 0.12)
-            elif swell > 2.0:                                        # the sea, in bands
-                col = ramp(verd, v - 0.32) if (swell - 2.0) % 7.0 < 3.0 else ramp(verd, v + 0.04)
-                if r < 10.5 and (swell - 2.0) % 7.0 >= 3.0:
-                    col = ramp(ochre, v - 0.22)                      # the sun, seen under it
-            elif r < 10.5:
-                col = ramp(ochre, v - 0.04)
-            elif r < 12.5:
-                col = ramp(STONE, 0.14)
-            elif r < 21.0:                                           # five rays above the water
-                a = math.atan2(-down, across)
-                off = abs((a / (math.pi / 4)) - round(a / (math.pi / 4))) * (math.pi / 4)
-                if off * r < 3.6 * (1.0 - (r - 12.5) / 10.0):
-                    col = ramp(ochre, v - 0.08)
-            c.put(x, y, col)
+            # Two by two samples, so every ring edge gets an in-between colour.
+            got = [sample(x, y, x + ox, y + oy) for ox in (-0.25, 0.25) for oy in (-0.25, 0.25)]
+            c.put(x, y, tuple(sum(g[i] for g in got) / 4.0 for i in range(3)))
     weather(c, rnd, n1, n2, moss=0.15, salt=25, cracks=3)
     c.save(path)
 
@@ -565,6 +615,24 @@ ICONS = {
         "   .##++++##.   ",
         "    .######.    ",
         "     ......     ",
+        "                ",
+    ],
+    'icon_flame': [             # stands before the Ember count on the HUD
+        "                ",
+        "    .           ",
+        "   .+.          ",
+        "   .++.         ",
+        "  .++#+. .      ",
+        "  .+##+..+.     ",
+        " .++##++++.     ",
+        " .+####++.      ",
+        " .+####++.      ",
+        " .++##++..      ",
+        "  .++++..       ",
+        "   ....         ",
+        "                ",
+        "                ",
+        "                ",
         "                ",
     ],
     'icon_weapon': [
@@ -1175,6 +1243,7 @@ def main():
     tex_floor_b(os.path.join(out, 'floor_b.png'))
     tex_wall_a(os.path.join(out, 'wall_a.png'))
     tex_wall_b(os.path.join(out, 'wall_b.png'))
+    tex_wall_c(os.path.join(out, 'wall_c.png'))
     tex_trim(os.path.join(out, 'trim.png'))
     tex_water(os.path.join(out, 'water.png'))
     tex_seal(os.path.join(out, 'seal.png'))

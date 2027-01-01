@@ -5,8 +5,10 @@ marked with what was done about it.
 
 ## Review 5 (2026-12-31, frame sets `pass13` and `motion4`: two art critics, hardware reviewer, code reviewer)
 
-All four judged commit `083d089` (art pass 4). The Status column is filled in
-when art pass 5 is merged; until then every row is open.
+All four judged commit `083d089` (art pass 4). The Status column is the
+integrator's reading of art pass 5 in frame sets `pass16` and `motion5`. No
+reviewer has judged pass 5: "fixed" here means the integrator saw it in the
+pictures, not that a critic agreed.
 
 ### Art critic, stills
 
@@ -24,16 +26,16 @@ outer arena floor is now near black).
 
 | # | Finding | Status |
 | --- | --- | --- |
-| A1 | Enemies and the boss sink into the floor by value: blue brute on blue floor and water (35, 37), dark husks on a dark pool (36), teal Prior on a teal seal with no dark face area (41 to 48). Its pick for the largest single gain in combat | STATUS5-A1 |
-| A2 | The bottom-left HUD still sits on the fight, and its faded state is unreadable (22, 36, 41 to 43, 47, 48); the top-left corner is empty | STATUS5-A2 |
-| A3 | Loot labels, prompts and banners are stacked over the actors (boss death, brute death, 34) | STATUS5-A3 |
-| A4 | Lanes and the cleave warning are broad translucent washes (32, 36, 39) | STATUS5-A4 |
-| A5 | Foreground pillars and pedestals hide whole fights (brute death and charge strips, 18) | STATUS5-A5 |
-| A6 | Several poses and corpses do not read: hero balls up in the dodge, stiff husk corpse off the floor (50), arms-up husk hit reaction, flat disc spitter corpse (23, 26), crozier apart from the body | STATUS5-A6 |
-| A7 | The pool reads as a glossy floor panel with a neon border and a black gap (08, 31 to 36) | STATUS5-A7 |
-| A8 | The boss arena falls to near black away from the inlay, and the seal's ring is jagged (09, 10, 39 to 48) | STATUS5-A8 |
-| A9 | Skull walls repeat as a perfect grid (03, 22, 29); the reliquary's diamond ring is still strong (05, 06, 25 to 28) | STATUS5-A9 |
-| A10 | HUD and number styling looks unfinished: disabled skill icons vanish, bare unlabelled numbers and bars, numbers fade to black, pickup lines fade to mush, title hero half hidden | STATUS5-A10 |
+| A1 | Enemies and the boss sink into the floor by value: blue brute on blue floor and water (35, 37), dark husks on a dark pool (36), teal Prior on a teal seal with no dark face area (41 to 48). Its pick for the largest single gain in combat | Partly. Brute, husk and Prior recoloured (paler hide, gold stole and dark mantle on the Prior), a cool rim light, one darker shadow. The brute and the Prior now stand off floor and seal (pass16 37, 41 to 48); husks wading in the dark pool still merge (36) |
+| A2 | The bottom-left HUD still sits on the fight, and its faded state is unreadable (22, 36, 41 to 43, 47, 48); the top-left corner is empty | Fixed. Vitals sit on one plate at the top left; the boss name and bar are a thin strip at the bottom left. The skill icons are still bottom right and can cover a wader (36) |
+| A3 | Loot labels, prompts and banners are stacked over the actors (boss death, brute death, 34) | Partly. Loot labels wait until no enemy is within 6 m, prompts are one line, the pickup log moved to the top right. A damage number on the hero can still land on a pickup line (50) |
+| A4 | Lanes and the cleave warning are broad translucent washes (32, 36, 39) | Partly. The cleave is a thin rim with a gradient fill. The charge lane has thin edge lines and a faint fill, but it is 1.9 m wide, not the 0.9 m asked for, because that is what the rules hit |
+| A5 | Foreground pillars and pedestals hide whole fights (brute death and charge strips, 18) | Fixed by the integrator's eye. Columns are low stumps and plinths, bowls and the sarcophagus are lower; no fight in the tour or strips is hidden behind one |
+| A6 | Several poses and corpses do not read: hero balls up in the dodge, stiff husk corpse off the floor (50), arms-up husk hit reaction, flat disc spitter corpse (23, 26), crozier apart from the body | Partly. The dodge is a low dash, corpses lie on the floor, the husk reels back when hit, the crozier sits in the Prior's hand. The spitter's corpse is still a flat shape (23) |
+| A7 | The pool reads as a glossy floor panel with a neon border and a black gap (08, 31 to 36) | Partly. Stone kerb with a side face, a dark inner band, broken foam and a second streak layer. The pool is still a straight-edged rectangle (08) |
+| A8 | The boss arena falls to near black away from the inlay, and the seal's ring is jagged (09, 10, 39 to 48) | Fixed by the integrator's eye. The outer floor falls to slate, not black, with teal pools at the braziers; the seal is drawn supersampled (09, 10, 41 to 48) |
+| A9 | Skull walls repeat as a perfect grid (03, 22, 29); the reliquary's diamond ring is still strong (05, 06, 25 to 28) | Partly. A second wall texture puts a skull niche on every third panel (22, 29); the reliquary ring is muted (05, 06) but still a regular pattern |
+| A10 | HUD and number styling looks unfinished: disabled skill icons vanish, bare unlabelled numbers and bars, numbers fade to black, pickup lines fade to mush, title hero half hidden | Partly. Disabled skill icons stay visible, numbers no longer fade to black, pickup lines lift and vanish, the title hero is clear of the menu (11). Damage numbers are still bare |
 
 Regressions it found: removing the HUD labels left bare numbers and anonymous
 bars; the 60% fade makes health unreadable when it matters; the arena's outer
@@ -68,16 +70,16 @@ husk death; brute swipe, charge and death; boss slam, summon and death. Broken
 
 | # | Finding | Status |
 | --- | --- | --- |
-| M1 | Boss and brute strikes have no visible contact: no weapon arc, the silhouette barely changes, the slam has no body drop or impact | STATUS5-M1 |
-| M2 | The hero's blade is not in the target on the contact frame of cuts 1 and 2 | STATUS5-M2 |
-| M3 | Enemy hit reactions are nearly invisible apart from the flash | STATUS5-M3 |
-| M4 | The finisher lands with no impact and the blade disappears into the enemy | STATUS5-M4 |
-| M5 | The hero's damage reaction reads as a red freeze | STATUS5-M5 |
-| M6 | Pillars, labels and the HUD cover the action (same as A2, A3, A5) | STATUS5-M6 |
-| M7 | The hero's death is hidden by an enemy standing in him and cut short by the FALLEN screen | STATUS5-M7 |
-| M8 | The brute's charge has no weight: static wind-up, no dust, skid or impact | STATUS5-M8 |
-| M9 | The boss's death is a lean and a sink, not a staged collapse | STATUS5-M9 |
-| M10 | The dodge turns 180 degrees in one sample with almost no trail; the lance wind-up is one static pose | STATUS5-M10 |
+| M1 | Boss and brute strikes have no visible contact: no weapon arc, the silhouette barely changes, the slam has no body drop or impact | Partly. Enemy strikes draw a weapon arc; the Prior's slam drops his body with a teal wave and grit (boss-slam-contact). The brute's swipe is hidden under Cinder Sweep in its strip, so it is not confirmed |
+| M2 | The hero's blade is not in the target on the contact frame of cuts 1 and 2 | Fixed. The blade is in the husk on the contact frame (hero-cut1-contact frame 7) |
+| M3 | Enemy hit reactions are nearly invisible apart from the flash | Partly. Husks arch back over nine ticks (hero-cut1-contact 7 to 9); brute and Prior reactions stay small |
+| M4 | The finisher lands with no impact and the blade disappears into the enemy | Partly. The finisher lands with a ground ring, grit and a bright flare (hero-cut3-contact 7 to 10); the blade itself is still hidden by the flare |
+| M5 | The hero's damage reaction reads as a red freeze | Fixed. A 12-tick reel with a two-frame tint and a screen-edge flash (hero-hurt) |
+| M6 | Pillars, labels and the HUD cover the action (same as A2, A3, A5) | Partly, as A2, A3 and A5 |
+| M7 | The hero's death is hidden by an enemy standing in him and cut short by the FALLEN screen | Fixed. Enemies standing in the fallen hero are drawn aside, and the FALLEN panel waits 50 frames (hero-die shows the whole fall) |
+| M8 | The brute's charge has no weight: static wind-up, no dust, skid or impact | Partly. Scrape and charge dust, a stop burst and a squash on stopping (brute-charge-contact); the wind-up pose is still short |
+| M9 | The boss's death is a lean and a sink, not a staged collapse | Partly. Flash, ring, kneel, fall forward, dust, then under (boss-die); the last two samples leave the frame |
+| M10 | The dodge turns 180 degrees in one sample with almost no trail; the lance wind-up is one static pose | Fixed. The drawn turn eases at 60 degrees a tick and the dodge is a dash with dust; the lance has a raised wind-up with a hand glow (hero-dodge, hero-lance-contact) |
 
 Keep: the held contact pose of cuts 1 and 2; the overhead-to-crouch change in
 cut 3; slash arcs; the whole Cinder Sweep; the boss's rise ("the best sequence
@@ -99,16 +101,16 @@ calls the right decision.
 
 | # | Change | Status |
 | --- | --- | --- |
-| H1 | The MiSTer A/B runs cannot give a clear answer yet: the 30 fps cap hides anything under budget, self-play is seeded differently each boot, and the overlay shows single frames. Add a benchmark build (no cap, fixed seed, one tick per frame) and a held 5-second summary | STATUS5-H1 |
-| H2 | The RDP counter fields will be misread: "clock" is only the sample period and "pipe" includes idle time; only buffer-busy over period is a load figure. Relabel, drop samples over 250 ms, keep out of the profiler's way | STATUS5-H2 |
-| H3 | Every hit on the hero adds a full-screen blend to the heaviest frames; use the 7 px edge vignette instead | STATUS5-H3 |
-| H4 | Brazier halos are large permanent blended discs in the boss room (radius 1.7 m each) | STATUS5-H4 |
-| H5 | Warning fills blend large areas that are nearly invisible (the summon and slam discs' centres) | STATUS5-H5 |
-| H6 | Cinder Sweep stacks four ground-size layers plus flames; drop the ground glow and shrink the flare | STATUS5-H6 |
-| H7 | Keep 6,500 triangles as the peak budget; nine thralls from three ignored summons could pass it | STATUS5-H7 |
-| H8 | Level build walks every chunk once per material, including materials the chunk does not use | STATUS5-H8 |
-| H9 | Every HUD rectangle resets the render mode; remember the mode between consecutive rectangles | STATUS5-H9 |
-| H10 | Chunks are not really drawn nearest first (row order, not distance) | STATUS5-H10 |
+| H1 | The MiSTer A/B runs cannot give a clear answer yet: the 30 fps cap hides anything under budget, self-play is seeded differently each boot, and the overlay shows single frames. Add a benchmark build (no cap, fixed seed, one tick per frame) and a held 5-second summary | Done, not yet used on hardware. `./build.sh BENCH=1` and four A/B variants, a held 5-second page, and the protocol in `docs/MISTER.md` |
+| H2 | The RDP counter fields will be misread: "clock" is only the sample period and "pipe" includes idle time; only buffer-busy over period is a load figure. Relabel, drop samples over 250 ms, keep out of the profiler's way | Done. Fields renamed (`period_ms`, `rdp_span_ms`, `rdp_load_pct`), samples over 250 ms dropped, counters compiled out of profiler builds |
+| H3 | Every hit on the hero adds a full-screen blend to the heaviest frames; use the 7 px edge vignette instead | Done. Four 7 px edge rectangles replace the full-screen blend |
+| H4 | Brazier halos are large permanent blended discs in the boss room (radius 1.7 m each) | Done. Radius 1.7 m to 1.1 m |
+| H5 | Warning fills blend large areas that are nearly invisible (the summon and slam discs' centres) | Done. The discs' inner areas are no longer drawn |
+| H6 | Cinder Sweep stacks four ground-size layers plus flames; drop the ground glow and shrink the flare | Done. Ground glow removed, flare 2.2 to 1.5 |
+| H7 | Keep 6,500 triangles as the peak budget; nine thralls from three ignored summons could pass it | Budget held: peak 5,699 and no frame over 6,500 in the fixed run. The thrall cap is a rules change and was not made |
+| H8 | Level build walks every chunk once per material, including materials the chunk does not use | Done, with no measurable gain in ares: 586 to 636 ms in this capture against 580 to 598 before |
+| H9 | Every HUD rectangle resets the render mode; remember the mode between consecutive rectangles | Done. `gfx_rect`, text and sprites share a mode cache |
+| H10 | Chunks are not really drawn nearest first (row order, not distance) | Done. Chunks are sorted by distance along the view before drawing |
 
 It also wrote the measuring protocol for the MiSTer (five ROM runs, four fixed
 spots, what each build switch isolates); it goes into `docs/MISTER.md` with the
@@ -121,8 +123,8 @@ five parallel patches. Two low-severity defects:
 
 | # | Defect | Status |
 | --- | --- | --- |
-| C1 | `draw_enemy` culls rigs with a 1 m margin, narrower than the view near the top of the screen: a wide figure (the Prior with his crozier, an elite brute) can vanish while partly on screen, with its telegraph still drawn | STATUS5-C1 |
-| C2 | Merged damage numbers accumulate in an `int16_t` and can wrap on a very long unbroken chain against a deep-run boss | STATUS5-C2 |
+| C1 | `draw_enemy` culls rigs with a 1 m margin, narrower than the view near the top of the screen: a wide figure (the Prior with his crozier, an elite brute) can vanish while partly on screen, with its telegraph still drawn | Fixed. The cull tests the figure's box against the view |
+| C2 | Merged damage numbers accumulate in an `int16_t` and can wrap on a very long unbroken chain against a deep-run boss | Fixed. The merged value is 32-bit |
 
 ## Review 4 (2026-12-31, frame set `pass9`, art critic, hardware reviewer and a code reviewer)
 

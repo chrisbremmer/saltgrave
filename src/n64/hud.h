@@ -23,5 +23,7 @@ int hud_text_width(int font, const char *text);      // pixels
 int hud_rarity_style(int rarity);                    // text style for a rarity tier
 // A dark translucent panel with a thin border.
 void hud_panel(float x0, float y0, float x1, float y1, color_t border);
+// The same frame at opacity `a`, for a panel that fades in.
+void hud_panel_faded(float x0, float y0, float x1, float y1, color_t border, float a);
 
 #endif

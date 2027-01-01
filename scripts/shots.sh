@@ -3,8 +3,13 @@
 #
 #   scripts/shots.sh [label]     -> shots/<label>/NN-name.png, sheet-N.png, index.txt
 #   scripts/shots.sh --motion [label]
-#                                -> shots/<label>/motion-<move>.png: eight frames sampled every few ticks
-#                                   of each move, to judge animation and effect timing
+#                                -> shots/<label>/motion-<move>.png: eight frames of each move, one every
+#                                   few ticks (the step is printed on each tile and in index.txt), and
+#                                   motion-<move>-contact.png: twelve consecutive ticks around the tick
+#                                   an attack lands (that tile has a red bar)
+#   scripts/shots.sh --validate [label]
+#                                -> the stills run with the RDP validator on; prints each distinct
+#                                   validator message and how often it appeared
 #   scripts/shots.sh --compare before after
 #                                -> shots/before-vs-after/compare-N.png
 #
@@ -19,18 +24,19 @@ if [[ "${1:-}" == "--compare" ]]; then
   exec python3 "$ROOT/tools/shots.py" --compare "$ROOT/shots/$2" "$ROOT/shots/$3" "$ROOT/shots/$2-vs-$3"
 fi
 
-MODE=1; ROM=saltgrave-shots
+MODE=1; ROM=saltgrave-shots; VALIDATE=0
 if [[ "${1:-}" == "--motion" ]]; then MODE=2; ROM=saltgrave-motion; shift; fi
+if [[ "${1:-}" == "--validate" ]]; then VALIDATE=1; ROM="$ROM-validate"; shift; fi
 LABEL="${1:-latest}"
 LOG="$ROOT/emu/shots.log"
-"$ROOT/build.sh" SHOTS=$MODE >/dev/null
+"$ROOT/build.sh" SHOTS=$MODE VALIDATE=$VALIDATE >/dev/null
 mkdir -p "$ROOT/emu"; rm -f "$LOG"
 
 "$ROOT/scripts/run-ares.sh" --mute --log "$LOG" "$ROOT/$ROM.z64" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT
 
-for ((i = 0; i < 300; i++)); do
+for ((i = 0; i < 600; i++)); do      # up to 20 minutes on a busy machine
   grep -q "^SHOTS done" "$LOG" 2>/dev/null && break
   kill -0 "$PID" 2>/dev/null || { echo "ares exited before the run finished; see $LOG" >&2; exit 1; }
   sleep 2
@@ -39,3 +45,8 @@ grep -q "^SHOTS done" "$LOG" || { echo "timed out waiting for the run; see $LOG"
 kill "$PID" 2>/dev/null || true
 
 python3 "$ROOT/tools/shots.py" "$LOG" "$ROOT/shots/$LABEL"
+if [[ $VALIDATE == 1 ]]; then
+  echo "RDP validator messages (count, message):"
+  grep "RDPQ_VALIDATION" "$LOG" | sed -E 's/0x[0-9a-fA-F]+/ADDR/g; s/\[ADDR\] *//' | sort | uniq -c | sort -rn \
+    || echo "  none"
+fi

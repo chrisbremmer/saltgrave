@@ -19,6 +19,10 @@ static int dead_ticks;
 static int hero_was, hero_was_t;       // the hero's state and clock a tick ago
 static bool swing_chained;             // this swing came straight out of the last one
 static float hero_wade, foe_wade[MAX_ENEMIES];   // how far each figure stands below the paving
+static float hero_yaw;                 // the drawn facing, which turns no faster than a body can
+static int hurt_age, hurt_was;         // ticks since the hero was struck, hit pause included
+static uint32_t foe_hit_tick[MAX_ENEMIES], slam_tick;   // world ticks of the last blow and floor burst
+static int foe_flash[MAX_ENEMIES];
 static float time_s;
 
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
@@ -115,11 +119,13 @@ static void floor_mark(int mesh, V2 pos, float y, float yaw, float sx, float sz,
 }
 
 // Contact shadow under a character: tight and light enough that the floor still
-// reads through it. The boss gets a second, wider skirt so his edge is not hard.
+// reads through it. The hero (radius exactly 0.5) keeps a tighter, darker one;
+// enemies get one soft disc each, the boss's included.
 static void body_shadow(V2 pos, float y, float radius, bool wide)
 {
-  if (wide) floor_mark(MESH_DISC_SOFT, pos, y, 0, radius * 1.5f, radius * 1.5f, RGBA32(0, 0, 0, 90));
-  floor_mark(MESH_DISC_SOFT, pos, y, 0, radius * 1.25f, radius * 1.25f, RGBA32(0, 0, 0, wide ? 150 : 200));
+  bool hero = radius == 0.50f;
+  float r = radius * (hero ? 1.25f : wide ? 1.20f : 1.10f);
+  floor_mark(MESH_DISC_SOFT, pos, y, 0, r, r, RGBA32(0, 0, 0, hero ? 200 : 150));
 }
 
 // The shadow of a falling body: it follows the chest and stretches out with it.
@@ -130,8 +136,9 @@ static void corpse_shadow(const Xf *root, V2 pos, float y, float radius)
   V2 d = v2(chest.x - pos.x, chest.z - pos.z);
   float reach = sqrtf(d.x * d.x + d.z * d.z);
   float yaw = reach > 0.05f ? yaw_of(d) : 0.0f;
-  floor_mark(MESH_DISC_SOFT, v2(chest.x, chest.z), y, yaw, radius * 1.25f, radius * 1.25f + reach * 0.6f,
-             RGBA32(0, 0, 0, 200));
+  bool hero = radius == 0.50f;                       // the same discs as body_shadow()
+  float r = radius * (hero ? 1.25f : 1.10f);
+  floor_mark(MESH_DISC_SOFT, v2(chest.x, chest.z), y, yaw, r, r + reach * 0.6f, RGBA32(0, 0, 0, hero ? 200 : 150));
 }
 
 // ---- The Ashwarden ------------------------------------------------------------
@@ -179,14 +186,14 @@ static void player_cut(Hero *wind, Hero *hit, Hero *thru, float dir)
   player_legs(ps, dir > 0 ? -0.30f : 0.30f, dir > 0 ? 0.30f : -0.30f, 0.55f, 0.55f);
   wind->b.fwd = -0.14f;
 
-  ps = hit->ps;                               // full extension into a lunge
-  ps[PL_TORSO].ry = -0.90f * dir;
+  ps = hit->ps;                               // contact: the blade level and out in front
+  ps[PL_TORSO].ry = -0.40f * dir;
   ps[PL_TORSO].rx = 0.24f;
   ps[PL_TORSO].rz = -0.18f * dir;
   ps[PL_ARM_R].rx = -1.40f;
-  ps[PL_ARM_R].ry = -0.45f * dir;
+  ps[PL_ARM_R].ry = -0.10f * dir;
   ps[PL_ARM_R].rz = 0.20f * dir;
-  ps[PL_FOREARM_R].rx = -0.10f;
+  ps[PL_FOREARM_R].rx = 0.0f;
   ps[PL_SWORD].rx = 2.62f;                    // blade level, in line with the swing
   ps[PL_ARM_L].rx = 0.90f;                    // off arm flung back against it
   ps[PL_ARM_L].rz = -0.85f;
@@ -200,7 +207,7 @@ static void player_cut(Hero *wind, Hero *hit, Hero *thru, float dir)
   *thru = *hit;                               // the blade carries on past the target
   thru->ps[PL_TORSO].ry = -1.25f * dir;
   thru->ps[PL_ARM_R].rx = -0.95f;
-  thru->ps[PL_ARM_R].ry = -0.85f * dir;
+  thru->ps[PL_ARM_R].ry = -0.80f * dir;
   thru->ps[PL_SWORD].rx = 2.20f;
   thru->ps[PL_CAPE].rx = 0.70f;
   thru->ps[PL_CAPE].rz = 0.20f * dir;
@@ -231,18 +238,19 @@ static void player_cleave(Hero *wind, Hero *hit, Hero *thru)
   ps[PL_ARM_L].rz = 0.35f;
   ps[PL_ARM_R].rz = -0.25f;
   ps[PL_FOREARM_L].rx = ps[PL_FOREARM_R].rx = -0.15f;
-  ps[PL_SWORD].rx = 2.45f;
+  ps[PL_SWORD].rx = 2.78f;                    // tip down to the paving
   ps[PL_TORSO].rx = 0.36f;
   ps[PL_TORSO].ry = 0.0f;
   ps[PL_HEAD].rx = -0.22f;                    // eyes stay on the target
   ps[PL_CAPE].rx = 1.00f;
   player_legs(ps, -0.90f, 0.65f, 0.90f, 0.45f);
-  hit->b.fwd = 0.32f;
+  hit->b.fwd = 0.15f;
 
   *thru = *hit;
-  thru->ps[PL_TORSO].rx = 0.28f;
-  thru->ps[PL_ARM_R].rx = -0.65f;
-  thru->ps[PL_ARM_L].rx = -0.55f;
+  thru->ps[PL_TORSO].rx = 0.30f;
+  thru->ps[PL_ARM_R].rx = -0.82f;
+  thru->ps[PL_ARM_L].rx = -0.72f;
+  thru->ps[PL_SWORD].rx = 2.70f;
   thru->ps[PL_CAPE].rx = 0.80f;
 }
 
@@ -253,7 +261,7 @@ static void draw_player(const World *w)
   poses_clear(h.ps, PL_PARTS);
   h.b = (Body){0};
   Pose *ps = h.ps;
-  float yaw = yaw_of(p->facing);
+  float yaw = hero_yaw;
   float fall = 0.0f, spin = 0.0f;
   float t = (float)p->state_t;
 
@@ -321,20 +329,31 @@ static void draw_player(const World *w)
         body_mix(&h.b, &hit.b, &thru.b, carry);
         pose_mix(h.ps, h.ps, base.ps, back, PL_PARTS);
         body_mix(&h.b, &h.b, &base.b, back);
+        if (p->combo == 2) {                  // the floor throws the finisher back for a beat
+          float jar = fm_sinf(span(t, wu + 2.0f, wu + 6.0f) * PI);
+          ps[PL_TORSO].rx -= 0.14f * jar;
+          ps[PL_ARM_R].rx -= 0.14f * jar;
+          ps[PL_ARM_L].rx -= 0.14f * jar;
+        }
       }
       break;
     }
     case PS_DODGE: {
-      yaw = yaw_of(p->dodge_dir);
-      // Dive in, a tight roll, then catch the weight on a bent knee.
-      float tuck = ease((t + 1.0f) / 3.0f) * (1.0f - ease(span(t, 5.0f, 7.0f)));
-      h.b.roll = ease(span(t, 0.0f, 7.0f)) * 2.0f * PI;
-      wind.ps[PL_TORSO].rx = 0.85f;
-      wind.ps[PL_HEAD].rx = 0.55f;
-      player_legs(wind.ps, -1.45f, -1.25f, 1.85f, 1.75f);
-      wind.ps[PL_ARM_L].rx = wind.ps[PL_ARM_R].rx = -0.9f;
-      wind.ps[PL_FOREARM_L].rx = wind.ps[PL_FOREARM_R].rx = -1.3f;
-      wind.ps[PL_CAPE].rx = 1.1f;
+      // A low dash, not a ball: head up, the rear leg long behind and the blade
+      // laid back along the body, then the weight caught on a bent knee.
+      float tuck = ease((t + 1.0f) / 3.0f) * (1.0f - ease(span(t, 6.0f, 8.0f)));
+      wind.ps[PL_TORSO].rx = 0.68f;
+      wind.ps[PL_HEAD].rx = -0.55f;
+      player_legs(wind.ps, -1.30f, 0.90f, 1.80f, 0.05f);
+      wind.ps[PL_ARM_L].rx = -1.25f;
+      wind.ps[PL_ARM_L].rz = -0.25f;
+      wind.ps[PL_FOREARM_L].rx = -0.90f;
+      wind.ps[PL_ARM_R].rx = 0.50f;
+      wind.ps[PL_ARM_R].rz = 0.30f;
+      wind.ps[PL_FOREARM_R].rx = -0.20f;
+      wind.ps[PL_SWORD].rx = -2.55f;          // tip trailing
+      wind.ps[PL_CAPE].rx = 0.30f;
+      wind.b.fwd = 0.15f;
       hit.ps[PL_TORSO].rx = 0.36f;            // the landing
       hit.ps[PL_HEAD].rx = -0.18f;
       player_legs(hit.ps, -1.05f, 0.45f, 1.45f, 0.95f);
@@ -343,8 +362,9 @@ static void draw_player(const World *w)
       hit.ps[PL_ARM_R].rz = 0.5f;
       hit.ps[PL_SWORD].rx = 2.1f;
       hit.ps[PL_CAPE].rx = 0.9f;
-      pose_mix(h.ps, base.ps, hit.ps, ease(span(t, 4.0f, 7.0f)), PL_PARTS);
+      pose_mix(h.ps, base.ps, hit.ps, ease(span(t, 5.0f, 8.0f)), PL_PARTS);
       pose_mix(h.ps, h.ps, wind.ps, tuck, PL_PARTS);
+      h.b.fwd = wind.b.fwd * tuck;
       break;
     }
     case PS_SWEEP: {
@@ -385,9 +405,11 @@ static void draw_player(const World *w)
       c[PL_ARM_L].rx = -3.60f;
       c[PL_ARM_L].rz = -0.55f;
       c[PL_FOREARM_L].rx = -1.10f;
-      c[PL_ARM_R].rx = -1.20f;                // sword arm points the way
-      c[PL_FOREARM_R].rx = -0.35f;
-      c[PL_TORSO].ry = -0.90f;
+      c[PL_ARM_R].rx = 0.70f;                 // sword arm swung back and up with the turn
+      c[PL_ARM_R].rz = 0.75f;
+      c[PL_FOREARM_R].rx = -0.20f;
+      c[PL_SWORD].rx = -1.25f;
+      c[PL_TORSO].ry = -1.22f;
       c[PL_TORSO].rx = -0.25f;
       c[PL_CAPE].rx = 0.15f;
       player_legs(c, -0.55f, 0.35f, 0.25f, 0.80f);
@@ -405,13 +427,14 @@ static void draw_player(const World *w)
       player_legs(c, -0.90f, 0.70f, 0.95f, 0.30f);
       hit.b.fwd = 0.28f;
       if (p->state_t <= 4) {
-        float k = ease_out((t + 1.0f) / 4.0f);
+        float k = sat((t + 1.0f) / 5.0f);     // even steps: a new outline every tick
         pose_mix(h.ps, base.ps, wind.ps, k, PL_PARTS);
         body_mix(&h.b, &base.b, &wind.b, k);
       } else {
         float back = ease(span(t, 7.0f, 10.0f));
         pose_mix(h.ps, hit.ps, base.ps, back, PL_PARTS);
         body_mix(&h.b, &hit.b, &base.b, back);
+        ps[PL_ARM_L].rx += 0.35f * (1.0f - ease(span(t, 5.0f, 7.0f)));   // follows down past level
       }
       break;
     }
@@ -431,29 +454,49 @@ static void draw_player(const World *w)
       ps[PL_TORSO].rx = 0.35f * buckle * (1.0f - fall) + 0.08f * fall;
       ps[PL_TORSO].ry = 0.0f;
       ps[PL_ARM_L].rz = -0.18f - 0.20f * fall;
-      ps[PL_ARM_R].rz = 0.18f - 0.10f * fall;
+      ps[PL_ARM_R].rz = 0.18f + 1.12f * fall;           // the sword arm falls out to the side
       ps[PL_ARM_L].rx = -0.35f * fall;                  // one hand to the chest
       ps[PL_FOREARM_L].rx = lerpf(-0.30f, -1.50f, fall);
-      ps[PL_ARM_R].rx = lerpf(-0.40f, 0.15f, fall);     // the blade drops flat
-      ps[PL_FOREARM_R].rx = lerpf(-0.55f, -0.10f, fall);
-      ps[PL_SWORD].rx = lerpf(1.35f, 3.25f, fall);
+      ps[PL_ARM_R].rx = lerpf(-0.40f, 0.25f, fall);     // and the blade lies clear and flat
+      ps[PL_FOREARM_R].rx = lerpf(-0.55f, 0.0f, fall);
+      ps[PL_SWORD].rx = lerpf(1.35f, 3.08f, fall);
+      ps[PL_SWORD].rz = 0.60f * fall;
       ps[PL_HEAD].rx = 0.45f * buckle * (1.0f - fall) - 0.15f * fall;
       ps[PL_HEAD].rz = 0.35f * fall;
       ps[PL_CAPE].rx = 0.10f * (1.0f - fall);
       h.b.fwd = 0.60f * fall;                           // the feet shoot out as he goes over
-      h.b.twist = -0.40f * fall;                        // and he lands on his side, sword uppermost
+      h.b.twist = -0.12f * fall;                        // and he lands all but flat
+      h.b.y = 0.08f * fm_sinf(span(dead_ticks, 18.0f, 22.0f) * PI);   // one bounce off the stone
       break;
     }
     default:
       break;
   }
-  // A blow rocks him back, whatever he is doing.
-  if (p->hurt_flash > 2 && p->state != PS_DEAD && p->state != PS_DODGE) {
-    float k = (p->hurt_flash - 2) / 6.0f;
-    ps[PL_TORSO].rx -= 0.40f * k;
-    ps[PL_HEAD].rx -= 0.35f * k;
-    ps[PL_ARM_L].rz -= 0.45f * k;
-    h.b.fwd -= 0.12f * k;
+  // A blow rocks him back, whatever he is doing: thrown, held through the hit
+  // pause, then home with a lean past upright. After the pause a swing of his
+  // own shows through.
+  if (hurt_age < 12 && p->state != PS_DEAD && p->state != PS_DODGE) {
+    static const float reel[12] = {0.75f, 1.0f, 1.0f, 1.0f, 0.90f, 0.70f, 0.45f, 0.22f, 0.0f, -0.20f, -0.16f, -0.07f};
+    float k = reel[hurt_age];
+    if (hurt_age > 3 && (p->state == PS_ATTACK || p->state == PS_SWEEP || p->state == PS_LANCE)) k *= 0.35f;
+    if (k > 0.0f) {
+      Pose struck[PL_PARTS];
+      memcpy(struck, ps, sizeof(struck));
+      struck[PL_TORSO].rx = -0.70f;
+      struck[PL_HEAD].rx = -0.61f;
+      struck[PL_ARM_L].rz = -0.96f;
+      struck[PL_ARM_R].rz = 0.96f;
+      struck[PL_ARM_L].rx = struck[PL_ARM_R].rx = -0.20f;
+      struck[PL_SWORD].rx = 1.90f;
+      struck[PL_SWORD].rz = -1.20f;                       // the blade flung out and back
+      player_legs(struck, -0.65f, 0.60f, 1.05f, 0.35f);   // a foot driven back, the hips dropped
+      pose_mix(ps, ps, struck, k, PL_PARTS);
+      h.b.fwd -= 0.30f * k;
+      // The pause is a shudder, not a still.
+      if (hurt_age >= 1 && hurt_age <= 3) ps[PL_TORSO].rz += (hurt_age & 1 ? 0.14f : -0.09f);
+    } else {
+      ps[PL_TORSO].rx -= 0.70f * k;
+    }
   }
   // The hips follow the shoulders a little; the head stays on the target.
   ps[PL_HIPS].ry = ps[PL_TORSO].ry * 0.3f;
@@ -462,20 +505,12 @@ static void draw_player(const World *w)
   float root_y = h.b.y;
   // Only part of a running stride's drop is taken up, or the run bounces.
   float plant = p->state == PS_FREE ? 1.0f - 0.65f * walk_blend : 1.0f;
-  // Planted before the roll starts and again once it has come all the way round.
-  if (h.b.roll <= 0.0f || h.b.roll >= 2.0f * PI - 0.01f) root_y -= player_sink(ps) * plant * (1.0f - fall);
+  root_y -= player_sink(ps) * plant * (1.0f - fall);
 
   const float scale = 1.08f;
   Xf root = xf_translate(p->pos.x, root_y + hero_wade, p->pos.z);
   root = xf_mul(root, xf_rot_y(yaw + spin));
   if (h.b.fwd != 0.0f) root = xf_mul(root, xf_translate(0, 0, h.b.fwd));
-  if (h.b.roll != 0.0f && h.b.roll < 2.0f * PI - 0.01f) {
-    float curl = fm_sinf(h.b.roll * 0.5f);             // tightest when upside down
-    root = xf_mul(root, xf_translate(0, 0.75f - 0.25f * curl, 0));
-    root = xf_mul(root, xf_rot_x(h.b.roll));
-    root = xf_mul(root, xf_translate(0, -0.75f, 0));
-    root = xf_mul(root, xf_scale(1.0f - 0.1f * curl, 1.0f - 0.2f * curl, 1.0f - 0.1f * curl));
-  }
   if (fall > 0.0f) {
     root = xf_mul(root, xf_translate(0, 0.28f * fall, 0));
     root = xf_mul(root, xf_rot_x(-fall * PI * 0.5f));
@@ -485,7 +520,7 @@ static void draw_player(const World *w)
 
   color_t tint = NO_TINT;
   // Kept light: a heavy tint flattens the figure and hides the roll and the flinch.
-  if (p->hurt_flash > 5) tint = RGBA32(255, 70, 50, 70);           // three ticks
+  if (hurt_age < 2 && p->state != PS_DEAD) tint = RGBA32(255, 70, 50, 36);   // two frames
   else if (p->state == PS_DODGE) tint = RGBA32(255, 170, 80, 40);
   else if (p->heal_ticks > 0) tint = RGBA32(120, 255, 120, 70);
   else if (p->state == PS_DEAD) tint = RGBA32(30, 20, 30, (int)(75 * fall));
@@ -512,24 +547,36 @@ V3 scene_enemy_head(const Enemy *e)
 // No tint goes much past 30 percent: a figure keeps its own colours in every state.
 static color_t enemy_tint(const Enemy *e)
 {
+  // A hit flashes for two rendered frames, however long hitstop holds hit_flash.
+  // Enemies sit side by side in one array, so this gives each its own slot.
+  static uint8_t seen[MAX_ENEMIES], frames[MAX_ENEMIES];
+  int slot = (int)(((uintptr_t)e / sizeof(Enemy)) % MAX_ENEMIES);
+  if (e->hit_flash > seen[slot]) frames[slot] = 2;
+  seen[slot] = e->hit_flash;
+  bool flash = frames[slot] > 0;
+  if (flash) frames[slot]--;
+
+  if (e->state == ES_DYING) {                          // corpses only ever get darker
+    float dying = sat((float)e->state_t / (e->type == EN_BOSS ? 60 : 20));
+    if (e->type == EN_SPITTER) return RGBA32(58, 36, 72, (int)(150 * sat(dying * 2.0f)));
+    return RGBA32(10, 8, 12, (int)(80 * sat((dying - 0.65f) / 0.35f)));
+  }
   bool big = e->elite || e->type == EN_BOSS;
   // Elites and the boss keep their cold colours: no orange ever reaches them.
-  if (e->type == EN_BOSS) {
-    if (e->hit_flash > 3) return RGBA32(255, 240, 215, 66);       // he is hit constantly: two faint frames
-  } else if (e->hit_flash > 2) {
-    return e->elite ? RGBA32(200, 245, 255, 70) : RGBA32(255, 238, 205, 77);  // two or three frames
+  if (flash) {
+    if (e->type == EN_BOSS) return RGBA32(255, 240, 215, 38);     // he is hit constantly: barely there
+    return e->elite ? RGBA32(200, 245, 255, 52) : RGBA32(255, 238, 205, 55);
   }
   if (e->state == ES_WINDUP) {                                   // the floor telegraph carries the warning
     float k = (float)e->state_t / (float)maxi(1, enemy_windup_ticks(e));
     int a = (int)(18 + 58 * sat(k) * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
-    // The Prior glows in his own teal: a pale tint bleached his robe for the whole wind-up.
-    if (e->type == EN_BOSS) return RGBA32(70, 255, 210, a / 2);
+    // The Prior deepens into his own teal: anything lighter bleached his hem and face.
+    if (e->type == EN_BOSS) return RGBA32(10, 170, 140, a * 2 / 3);
     return big ? RGBA32(110, 255, 215, a * 2 / 3) : RGBA32(255, 130, 40, a);
   }
-  if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 70);
-  // Big ones (and the brute, whose grey-green turns tan) show the flame alone.
-  if (e->burn_t > 0 && !big && e->type != EN_BRUTE) return RGBA32(255, 130, 30, 40);
-  if (e->type == EN_BOSS && e->phase) return RGBA32(30, 255, 200, 35);
+  if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 24);
+  // Burning shows as flame licks alone, so the figure stays its own colour.
+  if (e->type == EN_BOSS && e->phase) return RGBA32(0, 150, 125, 30);
   return NO_TINT;
 }
 
@@ -555,12 +602,12 @@ static void husk_pose(const Enemy *e, Pose *ps, Body *b)
 
   Pose wind[HUSK_PARTS], hit[HUSK_PARTS];
   memcpy(wind, ps, sizeof(wind));
-  wind[HUSK_ARM_L].rx = -3.00f;                          // reared right back, claws high
-  wind[HUSK_ARM_R].rx = -2.80f;
-  wind[HUSK_ARM_L].rz = -0.55f;
-  wind[HUSK_ARM_R].rz = 0.55f;
+  wind[HUSK_ARM_L].rx = -2.90f;                          // reared back, one claw high and
+  wind[HUSK_ARM_R].rx = -0.60f;                          // one wide: a threat, not a cheer
+  wind[HUSK_ARM_L].rz = -0.40f;
+  wind[HUSK_ARM_R].rz = 1.35f;
   wind[HUSK_BODY].rx = -0.48f;
-  wind[HUSK_BODY].rz = 0.0f;
+  wind[HUSK_BODY].rz = 0.16f;
   wind[HUSK_HEAD].rx = -0.40f;
   wind[HUSK_LEG_L].rx = -0.45f;
   wind[HUSK_LEG_R].rx = 0.35f;
@@ -585,7 +632,7 @@ static void husk_pose(const Enemy *e, Pose *ps, Body *b)
       float k = ease_out(t / 9.0f);
       pose_mix(ps, ps, wind, k, HUSK_PARTS);
       body_mix(b, b, &wind_b, k);
-      ps[HUSK_BODY].rz = fm_sinf(time_s * 36.0f) * 0.05f * span(t, 8.0f, 12.0f);   // trembles before it falls
+      ps[HUSK_BODY].rz = 0.16f * k + fm_sinf(time_s * 36.0f) * 0.05f * span(t, 8.0f, 12.0f);   // trembles before it falls
       break;
     }
     case ES_ATTACK: {
@@ -598,18 +645,6 @@ static void husk_pose(const Enemy *e, Pose *ps, Body *b)
       float k = ease(span(t, 4.0f, 14.0f));                // hangs over its miss, then hauls up
       pose_mix(ps, hit, ps, k, HUSK_PARTS);
       body_mix(b, &hit_b, b, k);
-      break;
-    }
-    case ES_STAGGER: {
-      float k = 1.0f - ease(span(t, 3.0f, 8.0f));
-      ps[HUSK_BODY].rx = lerpf(ps[HUSK_BODY].rx, -0.55f, k);
-      ps[HUSK_HEAD].rx = lerpf(ps[HUSK_HEAD].rx, -0.55f, k);
-      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.45f, k);
-      ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.55f, k);
-      ps[HUSK_ARM_L].rz = lerpf(-0.12f, -0.35f, k);
-      ps[HUSK_ARM_R].rz = lerpf(0.12f, 0.70f, k);
-      ps[HUSK_LEG_R].rx = lerpf(ps[HUSK_LEG_R].rx, 0.6f, k);
-      b->fwd -= 0.20f * k;
       break;
     }
     default:
@@ -684,21 +719,23 @@ static void brute_pose(const Enemy *e, Pose *ps, Body *b)
 
   Pose wind[BRUTE_PARTS], hit[BRUTE_PARTS];
   memcpy(wind, ps, sizeof(wind));
-  wind[BRUTE_ARM_R].rx = -2.85f;                           // fist hauled up over the shoulder
-  wind[BRUTE_ARM_R].rz = 0.60f;
+  wind[BRUTE_ARM_R].rx = -0.20f;                           // fist hauled out and far back
+  wind[BRUTE_ARM_R].ry = 0.70f;
+  wind[BRUTE_ARM_R].rz = 1.75f;
   wind[BRUTE_FOREARM_R].rx = -0.90f;
   wind[BRUTE_ARM_L].rx = -1.00f;
   wind[BRUTE_ARM_L].rz = -0.45f;
-  wind[BRUTE_TORSO].ry = 0.75f;
-  wind[BRUTE_TORSO].rx = -0.20f;
+  wind[BRUTE_TORSO].ry = 0.95f;
+  wind[BRUTE_TORSO].rx = -0.30f;
   wind[BRUTE_TORSO].rz = -0.16f;
   wind[BRUTE_HEAD].ry = -0.45f;
   wind[BRUTE_LEG_L].rx = -0.35f;
   wind[BRUTE_LEG_R].rx = 0.30f;
   const Body wind_b = {0.02f, -0.20f, 0, 0};
   memcpy(hit, wind, sizeof(hit));
-  hit[BRUTE_ARM_R].rx = -0.85f;                            // and driven across
-  hit[BRUTE_ARM_R].rz = -0.55f;
+  hit[BRUTE_ARM_R].rx = -0.40f;                            // and thrown through, flat and wide
+  hit[BRUTE_ARM_R].ry = -1.45f;
+  hit[BRUTE_ARM_R].rz = 1.35f;
   hit[BRUTE_FOREARM_R].rx = -0.05f;
   hit[BRUTE_ARM_L].rx = 0.80f;
   hit[BRUTE_ARM_L].rz = -0.70f;
@@ -714,8 +751,10 @@ static void brute_pose(const Enemy *e, Pose *ps, Body *b)
     case ES_WINDUP:
       if (e->attack == ATK_CHARGE) {                       // head down, arms back, pawing the floor
         float k = ease_out(t / 12.0f);
-        float paw = fm_sinf(t * 0.9f);
-        ps[BRUTE_TORSO].rx = lerpf(ps[BRUTE_TORSO].rx, 0.85f, k);
+        float ph = fmodf(t, 6.0f) / 6.0f;                  // one scrape back every six ticks
+        float scrape = ph < 0.6f ? ease(ph / 0.6f) : 1.0f - ease((ph - 0.6f) / 0.4f);
+        float rock = fm_sinf(t * (PI / 4.0f)) * 0.14f;
+        ps[BRUTE_TORSO].rx = lerpf(ps[BRUTE_TORSO].rx, 0.96f + rock, k);
         ps[BRUTE_TORSO].ry *= 1.0f - k;
         ps[BRUTE_ARM_L].rx = ps[BRUTE_ARM_R].rx = 1.15f * k;
         ps[BRUTE_ARM_L].rz = -0.18f - 0.35f * k;
@@ -723,7 +762,7 @@ static void brute_pose(const Enemy *e, Pose *ps, Body *b)
         ps[BRUTE_FOREARM_L].rx = ps[BRUTE_FOREARM_R].rx = -0.40f - 0.5f * k;
         ps[BRUTE_HEAD].rx = -0.65f * k;
         ps[BRUTE_LEG_L].rx = -0.35f * k;
-        ps[BRUTE_LEG_R].rx = (0.45f + 0.35f * paw) * k;
+        ps[BRUTE_LEG_R].rx = (0.10f + 0.70f * scrape) * k;
         b->y = -0.24f * k + fm_sinf(time_s * 40.0f) * 0.025f * k;   // shudder
         b->fwd = -0.20f * k;
       } else {
@@ -779,6 +818,9 @@ static void brute_pose(const Enemy *e, Pose *ps, Body *b)
         b->y = -0.12f * k;
       } else {
         float k = ease(span(t, 7.0f, 20.0f));
+        float swung = fm_sinf(span(t, 0.0f, 7.0f) * PI);   // the weight carries on round
+        hit[BRUTE_TORSO].ry -= 0.25f * swung;
+        hit[BRUTE_ARM_R].ry -= 0.30f * swung;
         pose_mix(ps, hit, ps, k, BRUTE_PARTS);
         body_mix(b, &hit_b, b, k);
       }
@@ -788,7 +830,7 @@ static void brute_pose(const Enemy *e, Pose *ps, Body *b)
   }
 }
 
-static void prior_pose(const Enemy *e, Pose *ps, Body *b)
+static void prior_pose(const Enemy *e, Pose *ps, Body *b, float slam_age)
 {
   float t = e->state_t;
   float speed = e->phase ? 3.4f : 2.2f;
@@ -825,11 +867,12 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
   down[PRIOR_ROBE].rx = 0.16f;
   down[PRIOR_HEAD].rx = 0.30f;
   memcpy(wind, ps, sizeof(wind));                    // cleave: drawn back to the side
-  wind[PRIOR_ARM_R].rx = -2.60f;
+  wind[PRIOR_ARM_R].rx = -2.95f;
+  wind[PRIOR_ARM_R].ry = 0.35f;
   wind[PRIOR_ARM_R].rz = 1.05f;
   wind[PRIOR_ARM_L].rx = -1.20f;
   wind[PRIOR_TORSO].ry = 0.95f;
-  wind[PRIOR_TORSO].rx = -0.22f;
+  wind[PRIOR_TORSO].rx = -0.44f;
   memcpy(hit, wind, sizeof(hit));
   hit[PRIOR_ARM_R].rx = -0.90f;
   hit[PRIOR_ARM_R].rz = -0.75f;
@@ -863,12 +906,24 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
           ps[PRIOR_ROBE].ry = ease(t / 18.0f) * 2.0f * PI;
           break;
         }
-        default:                                     // summon: both arms to the drowned sky
-          pose_mix(ps, ps, lift, wk, PRIOR_PARTS);
-          ps[PRIOR_ARM_L].rz = -0.95f * wk + fm_sinf(time_s * 14.0f) * 0.10f * wk;
-          ps[PRIOR_ARM_R].rz = 0.85f * wk - fm_sinf(time_s * 14.0f) * 0.10f * wk;
-          b->y += 0.35f * wk;
+        default: {                                   // summon: gathers low, then hauls them up
+          float g = t / maxi(1, enemy_windup_ticks(e));
+          float in = ease(span(g, 0.0f, 0.40f)), rise = ease(span(g, 0.40f, 1.0f));
+          Pose hunch[PRIOR_PARTS];
+          memcpy(hunch, ps, sizeof(hunch));
+          hunch[PRIOR_ARM_L].rx = hunch[PRIOR_ARM_R].rx = -0.90f;
+          hunch[PRIOR_ARM_L].rz = 0.45f;
+          hunch[PRIOR_ARM_R].rz = -0.30f;
+          hunch[PRIOR_TORSO].rx = 0.60f;
+          hunch[PRIOR_HEAD].rx = 0.55f;
+          pose_mix(ps, ps, hunch, in, PRIOR_PARTS);
+          pose_mix(ps, ps, lift, rise, PRIOR_PARTS);
+          float quake = fm_sinf(time_s * 14.0f) * 0.14f * rise;
+          ps[PRIOR_ARM_L].rz = lerpf(ps[PRIOR_ARM_L].rz, -0.95f, rise) + quake;
+          ps[PRIOR_ARM_R].rz = lerpf(ps[PRIOR_ARM_R].rz, 0.85f, rise) - quake;
+          b->y += lerpf(-0.30f * in, 0.35f, rise);
           break;
+        }
       }
       break;
     case ES_ATTACK:
@@ -879,6 +934,10 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
           b->y += 0.20f * (1.0f - k);
           b->fwd = lerpf(-0.25f, 0.45f, k);
           staff_swing = 1.0f;
+          float land = t >= 2.0f ? 1.0f : 0.5f * t;  // contact: drops into it, past the key
+          b->y -= 0.27f * land;
+          ps[PRIOR_ROBE].rx += 0.35f * land;
+          ps[PRIOR_TORSO].ry -= 0.26f * land;
           break;
         }
         case ATK_SLAM: {                             // holds it up; phase two beats the floor again
@@ -896,12 +955,16 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
           ps[PRIOR_HEAD].rx = -0.3f;
           ps[PRIOR_ROBE].ry = t * 0.7f;
           break;
-        default:
+        default: {                                   // the peak, on the tick the thralls break ground
+          float peak = (t >= 1.0f ? 1.0f : 0.0f) * (1.0f - 0.6f * ease(span(t, 3.0f, 9.0f)));
           pose_mix(ps, ps, lift, 1.0f, PRIOR_PARTS);
-          ps[PRIOR_ARM_L].rz = -0.95f;
-          ps[PRIOR_ARM_R].rz = 0.85f;
-          b->y += 0.35f;
+          ps[PRIOR_ARM_L].rz = -0.95f - 0.20f * peak;
+          ps[PRIOR_ARM_R].rz = 0.85f + 0.20f * peak;
+          ps[PRIOR_TORSO].rx -= 0.35f * peak;
+          ps[PRIOR_HEAD].rx -= 0.35f * peak;
+          b->y += 0.35f + 0.35f * peak;
           break;
+        }
       }
       break;
     case ES_RECOVER: {
@@ -910,6 +973,18 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
         pose_mix(ps, hit, ps, back, PRIOR_PARTS);
         b->fwd = 0.45f * (1.0f - back);
         staff_swing = 1.0f - back;
+        float land = 1.0f - ease(span(t, 0.0f, 6.0f));
+        b->y -= 0.27f * land;
+        ps[PRIOR_ROBE].rx += 0.35f * land;
+        ps[PRIOR_TORSO].ry -= 0.26f * land;
+      } else if (e->attack == ATK_SUMMON) {
+        float out = ease(span(t, 4.0f, 18.0f));
+        Pose high[PRIOR_PARTS];
+        memcpy(high, lift, sizeof(high));
+        high[PRIOR_ARM_L].rz = -1.20f;
+        high[PRIOR_ARM_R].rz = 1.10f;
+        pose_mix(ps, high, ps, out, PRIOR_PARTS);
+        b->y += 0.50f * (1.0f - out);
       } else if (e->attack == ATK_SLAM) {
         // The circles burst a few ticks into this: the crozier comes down with them.
         float fell = ease(span(t, 2.0f, 6.0f));
@@ -929,34 +1004,57 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
     default:
       break;
   }
+  // The tick a circle bursts, the whole of him comes down with it.
+  if (e->attack == ATK_SLAM && (e->state == ES_ATTACK || e->state == ES_RECOVER) && slam_age < 9) {
+    float k = 1.0f - ease(span(slam_age, 2.0f, 9.0f));
+    pose_mix(ps, ps, down, k, PRIOR_PARTS);
+    ps[PRIOR_TORSO].rx = lerpf(ps[PRIOR_TORSO].rx, 0.79f, k);
+    b->y = lerpf(b->y, rest.y - 0.31f, k);
+  }
   float upright = -(ps[PRIOR_ARM_R].rx + ps[PRIOR_FOREARM_R].rx + ps[PRIOR_TORSO].rx);
   ps[PRIOR_STAFF].rx = lerpf(upright, 2.75f, staff_swing);
   ps[PRIOR_STAFF].rz = -0.32f * (1.0f - staff_swing);              // upright in the held-out hand
 }
 
-// A hit snaps the figure back for as long as the flash lasts.
-static void flinch_pose(const Enemy *e, Pose *ps, Body *b)
+// A hit throws the figure back, holds it while the flash shows, then lets it
+// overshoot forward as it recovers; `age` is ticks since the blow. One that is
+// busy with an attack takes a smaller jolt on top, so its warning still reads.
+static void flinch_pose(const Enemy *e, Pose *ps, Body *b, int age)
 {
-  if (e->hit_flash <= 0 || e->state == ES_STAGGER || e->state == ES_STUNNED) return;
-  float k = sat(e->hit_flash / 5.0f);
+  static const float reel[9] = {1.0f, 1.0f, 1.0f, 0.85f, 0.55f, 0.20f, -0.29f, -0.29f, -0.14f};
+  if (age < 0 || age >= 9 || e->state == ES_STUNNED) return;
+  float k = reel[age];
+  bool busy = e->state == ES_WINDUP || e->state == ES_ATTACK || e->state == ES_CHARGE;
+  float over = maxf(0.0f, -k) * 0.60f;                 // about ten degrees past upright
+  float hit = maxf(0.0f, k) * (busy ? 0.5f : 1.0f);
   switch (e->type) {
     case EN_HUSK:
-      ps[HUSK_BODY].rx -= 0.35f * k;
-      ps[HUSK_HEAD].rx -= 0.40f * k;
-      b->fwd -= 0.12f * k;
+      if (busy) {
+        ps[HUSK_BODY].rx -= 0.60f * hit;
+        ps[HUSK_HEAD].rx -= 0.60f * hit;
+      } else {                                         // one arm flung out, the other hanging
+        ps[HUSK_BODY].rx = lerpf(ps[HUSK_BODY].rx, -0.61f, hit) + over;
+        ps[HUSK_HEAD].rx = lerpf(ps[HUSK_HEAD].rx, -0.70f, hit) + over;
+        ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.20f, hit);
+        ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.20f, hit);
+        ps[HUSK_ARM_R].rz = lerpf(ps[HUSK_ARM_R].rz, 0.80f, hit);
+        ps[HUSK_LEG_R].rx = lerpf(ps[HUSK_LEG_R].rx, 0.60f, hit);
+      }
+      b->fwd -= 0.30f * hit;
       break;
     case EN_SPITTER:
-      ps[SPIT_BODY].rx -= 0.28f * k;
-      ps[SPIT_BODY].oz -= 0.12f * k;
+      ps[SPIT_BODY].rx = (busy ? ps[SPIT_BODY].rx - 0.44f * hit : lerpf(ps[SPIT_BODY].rx, -0.44f, hit)) + over;
+      ps[SPIT_BODY].oz -= 0.12f * hit;
+      if (!busy) ps[SPIT_SAC].s *= age < 2 ? 0.75f : age < 5 ? 1.2f : 1.0f;   // squashed, then wobbles out
       break;
     case EN_BRUTE:
-      ps[BRUTE_TORSO].rx -= 0.18f * k;
-      ps[BRUTE_HEAD].rx -= 0.30f * k;
-      b->fwd -= 0.06f * k;
+      ps[BRUTE_TORSO].rx += -0.35f * hit + over;
+      ps[BRUTE_HEAD].rx += -0.35f * hit + over;
+      b->fwd -= 0.15f * hit;
       break;
-    default:                                          // he is hit constantly: barely a nod
-      ps[PRIOR_HEAD].rx -= 0.14f * k;
-      ps[PRIOR_TORSO].rx -= 0.06f * k;
+    default:                                           // he is hit constantly: barely a nod
+      ps[PRIOR_HEAD].rx -= 0.14f * maxf(0.0f, k);
+      ps[PRIOR_TORSO].rx -= 0.06f * maxf(0.0f, k);
       break;
   }
 }
@@ -1010,31 +1108,33 @@ static void death_pose(const Enemy *e, Pose *ps, Body *b, float k)
   b->y = 0.0f;
   b->fwd = -0.30f * ease_out(k * 3.0f);
   switch (e->type) {
-    case EN_HUSK: {                                    // knees go, over onto its back and side
-      float give = ease_out(k / 0.25f), over = ease(span(k, 0.10f, 0.55f));
-      ps[HUSK_LEG_L].rx = -0.95f * give;                  // one knee stays drawn up
-      ps[HUSK_SHIN_L].rx = 1.55f * give;
-      ps[HUSK_LEG_R].rx = lerpf(-0.45f * give, -0.08f, over);
-      ps[HUSK_SHIN_R].rx = lerpf(1.00f * give, 0.20f, over);
+    case EN_HUSK: {                                    // drops in four ticks, onto its back and side
+      float give = ease_out(k / 0.15f), over = span(k, 0.03f, 0.20f);
+      over *= over;                                       // falls faster as it goes
+      ps[HUSK_LEG_L].rx = -0.95f * give;                  // both knees stay bent
+      ps[HUSK_SHIN_L].rx = 1.40f * give;
+      ps[HUSK_LEG_R].rx = lerpf(-0.45f * give, -0.55f, over);
+      ps[HUSK_SHIN_R].rx = 1.20f * give;
       ps[HUSK_BODY].rx = lerpf(0.45f * give, 0.10f, over);   // folds, then sags flat
       ps[HUSK_BODY].rz = 0.0f;
       ps[HUSK_HEAD].rx = lerpf(0.50f * give, -0.20f, over);
       ps[HUSK_HEAD].rz = 0.45f * over;
-      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.10f, give);    // one limp at its side,
+      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.75f, give);    // one pinned under it,
       ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.15f, give);   // one flung out, then
-      ps[HUSK_ARM_L].rz = -0.35f * give;
+      ps[HUSK_ARM_L].rz = 0.25f * give;
       ps[HUSK_ARM_R].rz = lerpf(0.60f * give, -0.40f, over);        // dropped across it
       b->pitch = -1.52f * over;
-      b->twist = -0.60f * over;
+      b->twist = -0.40f * over;
       b->fwd += 0.75f * over;
-      b->y = lerpf(-0.28f * give, 0.20f, over * over);
+      b->y = lerpf(-0.28f * give, 0.13f, over) + 0.07f * fm_sinf(span(k, 0.20f, 0.40f) * PI);
       break;
     }
     case EN_SPITTER: {                                 // flips over, legs curling
-      float flip = ease(k / 0.55f), curl = ease(span(k, 0.35f, 0.85f));
-      b->roll = 2.75f * flip;
+      float flip = ease(k / 0.45f), curl = ease(span(k, 0.35f, 0.85f));
+      float rest = ease(span(k, 0.38f, 0.60f));       // rocks back onto one side: shell, spikes, legs
+      b->roll = 2.75f * flip - 0.95f * rest;
       b->y = 0.16f * fm_sinf(flip * PI) - 0.08f * flip;
-      ps[SPIT_SAC].s = lerpf(1.3f, 0.35f, curl);
+      ps[SPIT_SAC].s = lerpf(1.3f, 0.80f, curl);
       ps[SPIT_LEG_FL].rz = lerpf(-0.6f, 1.1f, curl);     // no two legs curl alike
       ps[SPIT_LEG_BL].rz = lerpf(-0.5f, 0.6f, curl);
       ps[SPIT_LEG_FR].rz = lerpf(0.6f, -0.7f, curl);
@@ -1062,29 +1162,35 @@ static void death_pose(const Enemy *e, Pose *ps, Body *b, float k)
       b->y = lerpf(-0.35f * knees, 0.48f, over * over);
       break;
     }
-    default: {                                         // throws his arms up, then crumples
-      float cry = ease_out(k / 0.2f), sag = ease(span(k, 0.25f, 0.85f));
-      ps[PRIOR_TORSO].rx = -0.4f * cry * (1.0f - sag) + 0.95f * sag;
-      ps[PRIOR_HEAD].rx = -0.7f * cry * (1.0f - sag) + 0.8f * sag;
-      ps[PRIOR_ARM_L].rx = -2.6f * cry * (1.0f - sag) - 0.5f * sag;
-      ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -1.9f, cry * (1.0f - sag));
-      ps[PRIOR_ARM_L].rz = -0.25f - 0.7f * cry * (1.0f - 0.7f * sag);
-      ps[PRIOR_ARM_R].rz = 0.45f + 0.20f * cry * (1.0f - sag);
+    default: {                                         // arms up, to his knees, then on his face
+      // The dust, bursts and shake elsewhere are timed to these same fractions.
+      float cry = ease_out(k / 0.08f), knees = ease(span(k, 0.27f, 0.40f));
+      float over = span(k, 0.57f, 0.73f);
+      over *= over;
+      float up = cry * (1.0f - knees);
+      ps[PRIOR_TORSO].rx = -0.40f * up + 0.25f * knees * (1.0f - over);
+      ps[PRIOR_HEAD].rx = -0.70f * up + 0.55f * knees * (1.0f - over) - 0.20f * over;
+      ps[PRIOR_ARM_L].rx = lerpf(-2.70f * cry, lerpf(-0.35f, -2.40f, over), knees);
+      ps[PRIOR_ARM_R].rx = lerpf(lerpf(-0.70f, -2.70f, cry), lerpf(-0.55f, -2.10f, over), knees);
+      ps[PRIOR_ARM_L].rz = -0.25f - 0.75f * up;
+      ps[PRIOR_ARM_R].rz = 0.45f + 0.40f * up;
       // The crozier tips out of his hand and goes down with him.
-      float topple = ease(span(k, 0.25f, 0.65f));
+      float topple = ease(span(k, 0.30f, 0.65f));
       float carried = ps[PRIOR_ARM_R].rx + ps[PRIOR_FOREARM_R].rx + ps[PRIOR_TORSO].rx;
       ps[PRIOR_STAFF].rx = lerpf(-carried, 1.25f - carried, topple);
       ps[PRIOR_STAFF].rz = lerpf(ps[PRIOR_STAFF].rz, 0.9f, topple);
-      b->pitch = 0.30f * sag;
-      b->twist = 0.35f * sag;
-      ps[PRIOR_ORB].s = 1.0f - 0.8f * sag;
-      ps[PRIOR_ROBE].rz = fm_sinf(time_s * 30.0f) * 0.06f;
+      b->pitch = 1.20f * over;
+      b->twist = 0.35f * over;
+      ps[PRIOR_ORB].s = 1.0f - 0.8f * knees;
+      ps[PRIOR_ROBE].rz = fm_sinf(time_s * 30.0f) * 0.06f * (1.0f - over);
       b->fwd = 0.0f;
-      b->y = 0.25f * (1.0f - sag);
+      b->y = lerpf(0.25f - 0.69f * knees, 0.15f, over);   // 0.9 m down onto his knees
       break;
     }
   }
 }
+
+static float lane_len[MAX_ENEMIES];   // how far each aim or charge lane runs, held once it locks
 
 // Floor warnings. Each one outlines exactly what will hit (the player is caught
 // when the centre of the hero is inside) and fills toward that outline over the
@@ -1099,8 +1205,12 @@ static void telegraph(const World *w, const Enemy *e)
   float yaw = yaw_of(e->aim);
   color_t field = last ? RGBA32(255, 165, 80, 240) : RGBA32(255, 64, 26, (int)(150 + 70 * k));
   color_t fill = RGBA32(255, 100, 45, (int)(60 + 60 * k * pulse));
-  // Lanes cross the whole room and lie under other fighters: keep their fill light.
-  color_t lane_fill = RGBA32(255, 40, 14, (int)(40 + 55 * k * pulse));
+  // Lanes lie under other fighters: a light fill that darkens until the aim locks,
+  // and they stop a metre past the hero.
+  int lock = e->attack == ATK_SHOT ? 11 : 13;
+  color_t lane_fill = RGBA32(200, 64, 28, (int)(50 + 60 * sat((float)e->state_t / lock)));
+  float *len = &lane_len[e - w->enemies];
+  if (e->state_t < lock || *len <= 0.0f) *len = clampf(v2_dist(e->pos, w->player.pos) + 1.0f, 2.0f, 7.0f);
   switch (e->attack) {
     case ATK_MELEE: {
       // Reach and arc as tested by the rules (the husk also lunges a little).
@@ -1111,30 +1221,33 @@ static void telegraph(const World *w, const Enemy *e)
       int grow = e->type == EN_HUSK ? MESH_CONE_FILL : e->type == EN_BRUTE ? MESH_CONE_FILL_BRUTE
                                                                            : MESH_CONE_FILL_CLEAVE;
       yaw = yaw_of(e->facing);
+      if (e->type == EN_BOSS) {          // a thin rim and a fill that fades to nothing at his feet
+        field = last ? RGBA32(255, 180, 90, 240) : RGBA32(255, 138, 48, (int)(170 + 70 * k));
+        fill = RGBA32(255, 100, 45, 90);
+      }
       decal(mesh, e->pos, yaw, reach, reach, field);
       decal(grow, e->pos, yaw, reach * k, reach * k, fill);
       break;
     }
     case ATK_SHOT: {
-      bool locked = e->state_t >= 11;
-      const float length = 9.0f;
+      bool locked = e->state_t >= lock;
+      float length = *len;
       if (locked) {
-        decal(MESH_STRIP, e->pos, yaw, 1.3f, length, RGBA32(255, 56, 22, 64));
         decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 180, 110, 255));
       } else {
         decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 160, 75, (int)(170 + 70 * k)));
       }
-      decal(MESH_FILL, e->pos, yaw, locked ? 1.1f : 0.6f, length * k, lane_fill);
+      decal(MESH_FILL, e->pos, yaw, locked ? 0.9f : 0.6f, length * k, lane_fill);
       break;
     }
     case ATK_CHARGE: {
-      bool locked = e->state_t >= 13;
-      float width = (enemy_radius(e) + PLAYER_RADIUS + 0.15f) * 2.0f * 1.08f;
-      const float length = 10.2f;
-      color_t lane = locked ? RGBA32(255, 110, 50, 100) : RGBA32(255, 64, 26, (int)(63 + 30 * k));
-      decal(MESH_STRIP, e->pos, yaw, width, length, lane);
-      decal(MESH_FILL, e->pos, yaw, width, length * k, lane_fill);
-      if (locked) decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 200, 130, 240));
+      bool locked = e->state_t >= lock;
+      // As wide as the rules' hit: a body clear of the lane is not touched (enemy.c: radius + 0.15).
+      const float width = 2.0f * (enemy_radius(e) + 0.15f);
+      float length = *len;
+      color_t edge = locked ? RGBA32(255, 165, 80, 255) : RGBA32(255, 138, 48, 220);
+      decal(MESH_STRIP, e->pos, yaw, width, length, edge);          // two thin edge lines
+      decal(MESH_FILL, e->pos, yaw, width, length * k, with_alpha(lane_fill, lane_fill.a * 11 / 20));   // wide: keep it faint
       break;
     }
     case ATK_VOLLEY:
@@ -1196,16 +1309,33 @@ static void draw_enemy(const World *w, const Enemy *e)
   float scale = enemy_scale(e);
   if (e->type == EN_BOSS && enemy_alive(e) && levelmesh_visible(e->pos, 3.0f))   // his corpse-light spills on the floor
     gfx_light(v3(e->pos.x, 2.6f * scale, e->pos.z), e->phase ? RGBA32(60, 170, 150, 255) : RGBA32(36, 120, 105, 255), 7.5f);
-  // The figure is culled close to the view, counting its head, which shows above
-  // feet that are just off the bottom. Its warnings reach much further.
-  float up = scene_enemy_head(e).y * 0.7f;
-  if (!levelmesh_visible(e->pos, 1.0f) && !levelmesh_visible(v2(e->pos.x - up, e->pos.z - up), 1.0f)) {
+  // The figure is culled by the view itself, as a box that takes in its width
+  // (crozier and all) and its height. Its warnings reach much further.
+  float wide = enemy_radius(e) * scale * 1.5f;
+  if (e->type == EN_BOSS) wide = maxf(wide, 2.0f);
+  float tall = scene_enemy_head(e).y + 0.6f;
+  int16_t lo[3] = {(int16_t)((e->pos.x - wide) * WORLD_SCALE), (int16_t)(-0.5f * WORLD_SCALE),
+                   (int16_t)((e->pos.z - wide) * WORLD_SCALE)};
+  int16_t hi[3] = {(int16_t)((e->pos.x + wide) * WORLD_SCALE), (int16_t)(tall * WORLD_SCALE),
+                   (int16_t)((e->pos.z + wide) * WORLD_SCALE)};
+  if (!gfx_box_visible(lo, hi)) {
     if (levelmesh_visible(e->pos, 5.0f)) telegraph(w, e);          // about 11 m from the focus
     return;
   }
-  float wade = foe_wade[e - w->enemies];
+  int slot = (int)(e - w->enemies);
+  float wade = foe_wade[slot];
   float ground = on_water(w, e->pos) ? POOL_Y : 0.0f;
-  float y = 0.0f, squash = 1.0f, born = 1.0f, dying = 0.0f;
+  float y = 0.0f, squash = 1.0f, spread = 1.0f, born = 1.0f, dying = 0.0f;
+  int struck = (int)mini((int)(w->tick - foe_hit_tick[slot]), 1000);
+  float slam_age = (float)mini((int)(w->tick - slam_tick), 1000);
+  // A figure standing in the fallen hero is drawn stepped aside, so he can be seen.
+  V2 at = e->pos;
+  if (w->player.state == PS_DEAD && enemy_alive(e)) {
+    V2 f = w->player.facing, rel = v2_sub(e->pos, w->player.pos);
+    V2 off = v2_sub(rel, v2_scale(f, clampf(v2_dot(rel, f), -1.3f, 0.6f)));   // from the body's length
+    if (v2_len(off) < enemy_radius(e) + 0.6f)
+      at = v2_add(e->pos, v2_scale(v2_norm_or(off, v2_perp(f)), 0.9f * ease(dead_ticks / 10.0f)));
+  }
   color_t tint = enemy_tint(e);
   int spawn_ticks = e->type == EN_BOSS ? 60 : 20;
   int dying_ticks = e->type == EN_BOSS ? 60 : 20;
@@ -1223,8 +1353,11 @@ static void draw_enemy(const World *w, const Enemy *e)
     float gone = span(dying, 0.75f, 1.0f);             // the body settles into the floor at the end
     squash = 1.0f - 0.35f * gone;
     y = -(e->type == EN_BOSS ? 0.0f : 0.40f) * gone * scale;
-    tint = RGBA32(10, 8, 12, (int)(80 * span(dying, 0.65f, 1.0f)));
-    if (e->type == EN_BOSS) y = fm_sinf(time_s * 50.0f) * 0.06f - dying * dying * 1.9f * scale;
+    if (e->type == EN_BOSS) {                          // onto his knees, forward, and only then under
+      float under = span(dying, 0.80f, 1.0f);
+      squash = 1.0f - 0.25f * ease(span(dying, 0.27f, 0.40f));
+      y = fm_sinf(time_s * 50.0f) * 0.04f * (1.0f - span(dying, 0.40f, 0.57f)) - under * under * 1.3f * scale;
+    }
   }
 
   Pose ps[16];
@@ -1235,15 +1368,23 @@ static void draw_enemy(const World *w, const Enemy *e)
     case EN_HUSK: rig = RIG_HUSK; parts = HUSK_PARTS; poses_clear(ps, parts); husk_pose(e, ps, &b); break;
     case EN_SPITTER: rig = RIG_SPIT; parts = SPIT_PARTS; poses_clear(ps, parts); spitter_pose(e, ps, &b); break;
     case EN_BRUTE: rig = RIG_BRUTE; parts = BRUTE_PARTS; poses_clear(ps, parts); brute_pose(e, ps, &b); break;
-    default: rig = RIG_PRIOR; parts = PRIOR_PARTS; poses_clear(ps, parts); prior_pose(e, ps, &b); break;
+    default: rig = RIG_PRIOR; parts = PRIOR_PARTS; poses_clear(ps, parts); prior_pose(e, ps, &b, slam_age); break;
   }
   if (e->state == ES_SPAWN) spawn_pose(e, ps, &b, born);
   else if (e->state == ES_DYING) death_pose(e, ps, &b, dying);
-  else flinch_pose(e, ps, &b);
+  else {
+    flinch_pose(e, ps, &b, struck);
+    bool jolted = struck < 2 && e->type != EN_BOSS;
+    bool halted = e->type == EN_BRUTE && e->attack == ATK_CHARGE && e->state_t < 3 &&
+                  (e->state == ES_RECOVER || e->state == ES_STUNNED);
+    bool burst = e->type == EN_BOSS && e->attack == ATK_SLAM && slam_age < 3.0f;
+    if (jolted || halted || burst) squash = 0.85f;       // the weight of it, for a couple of ticks
+    if (jolted) spread = 1.1f;
+  }
 
-  Xf root = xf_translate(e->pos.x, y + wade + b.y * scale, e->pos.z);
+  Xf root = xf_translate(at.x, y + wade + b.y * scale, at.z);
   root = xf_mul(root, xf_rot_y(yaw_of(e->facing)));
-  if (squash != 1.0f) root = xf_mul(root, xf_scale(1, squash, 1));   // toward the floor, however it lies
+  if (squash != 1.0f) root = xf_mul(root, xf_scale(spread, squash, spread));   // toward the floor, however it lies
   if (b.fwd != 0.0f) root = xf_mul(root, xf_translate(0, 0, b.fwd * scale));
   if (b.pitch != 0.0f) root = xf_mul(root, xf_rot_x(b.pitch));
   if (b.twist != 0.0f) root = xf_mul(root, xf_rot_y(b.twist));
@@ -1256,12 +1397,12 @@ static void draw_enemy(const World *w, const Enemy *e)
   rig_draw(rig, parts, &root, ps, tint);
 
   if (e->state == ES_DYING && (e->type == EN_HUSK || e->type == EN_BRUTE))
-    corpse_shadow(&root, e->pos, ground, enemy_radius(e) * 1.05f);
+    corpse_shadow(&root, at, ground, enemy_radius(e) * 1.05f);
   else if (e->state != ES_SPAWN)
-    body_shadow(e->pos, ground, enemy_radius(e) * (e->type == EN_BOSS ? 0.80f : 1.05f), e->type == EN_BOSS);
+    body_shadow(at, ground, enemy_radius(e) * (e->type == EN_BOSS ? 0.80f : 1.05f), e->type == EN_BOSS);
   if (e->elite && enemy_alive(e)) {
     float r = enemy_radius(e) + 0.45f + fm_sinf(time_s * 4.0f) * 0.06f;
-    floor_mark(MESH_RING_S, e->pos, ground, -time_s, r, r, RGBA32(190, 170, 255, 190));   // the elite mark
+    floor_mark(MESH_RING_S, at, ground, -time_s, r, r, RGBA32(190, 170, 255, 190));   // the elite mark
   }
   if (e->burn_t > 0 && enemy_alive(e)) burn_flames(e, ground, scale);
   telegraph(w, e);
@@ -1297,13 +1438,13 @@ static void draw_torches(void)
       gfx_draw(PASS_GLOW, MESH_FLAME, &flame, tint);
       glow(v3(t->pos.x, t->pos.y + 0.22f, t->pos.z), 0.95f * flick, halo);
     } else {
-      Xf fire = xf_mul(xf_translate(t->pos.x, 1.36f, t->pos.z),
+      Xf fire = xf_mul(xf_translate(t->pos.x, t->pos.y - 0.24f, t->pos.z),
                        xf_mul(xf_rot_y(time_s * 0.7f + i), xf_scale(2.5f, 2.0f * flick, 2.5f)));
       gfx_draw(PASS_GLOW, MESH_FLAME, &fire, tint);
-      Xf lick = xf_mul(xf_translate(t->pos.x + 0.12f, 1.36f, t->pos.z - 0.08f),
+      Xf lick = xf_mul(xf_translate(t->pos.x + 0.12f, t->pos.y - 0.24f, t->pos.z - 0.08f),
                        xf_mul(xf_rot_y(-time_s * 1.1f), xf_scale(1.5f, 2.6f / flick, 1.5f)));
       gfx_draw(PASS_GLOW, MESH_FLAME, &lick, tint);
-      glow(v3(t->pos.x, 1.95f, t->pos.z), 1.7f * flick, halo);
+      glow(v3(t->pos.x, t->pos.y + 0.35f, t->pos.z), 1.1f * flick, halo);
     }
   }
 }
@@ -1334,19 +1475,27 @@ static void draw_doors(const World *w)
     const Door *d = &L->doors[i];
     if (door_closed[i] <= 0.01f) continue;
     bool along_x = d->x1 > d->x0;
-    float y = -(1.0f - ease(door_closed[i])) * 2.5f;
     // A gate on a room's +X or +Z side stands between the camera and that room:
-    // it is built to under two thirds height, near the short piers beside it, so the
-    // whole grille still reads and the hero stays in view.
+    // it is a chained bar at knee height between two posts, and the hero stays in view.
     V2 inner = level_tile_center(d->x0 - (along_x ? 0 : 1), d->z0 - (along_x ? 1 : 0));
-    float tall = level_room_at(L, inner, 0.0f) >= 0 ? 0.62f : 1.0f;
+    bool low = level_room_at(L, inner, 0.0f) >= 0;
+    float turn = along_x ? 0.0f : PI * 0.5f;
+    // The low gate is sunk no further than it is tall, so its bar shows early in the rise.
+    float y = -(1.0f - ease(door_closed[i])) * (low ? 1.55f : 2.5f);
     for (int z = d->z0; z <= d->z1; z++) {
       for (int x = d->x0; x <= d->x1; x++) {
         V2 c = level_tile_center(x, z);
         if (!levelmesh_visible(c, 3.0f)) continue;
-        Xf m = xf_mul(xf_translate(c.x, y, c.z),
-                      xf_mul(xf_rot_y(along_x ? 0.0f : PI * 0.5f), xf_scale(1.0f, tall, 1.0f)));
-        gfx_draw(PASS_LIT, MESH_GATE, &m, NO_TINT);
+        Xf m = xf_mul(xf_translate(c.x, y, c.z), xf_rot_y(turn));
+        gfx_draw(PASS_LIT, low ? MESH_GATE_LOW : MESH_GATE, &m, NO_TINT);
+        if (!low) continue;
+        // A post at each end of the whole doorway, just inside the piers.
+        for (int end = 0; end < 2; end++) {
+          if (end == 0 ? (x != d->x0 || z != d->z0) : (x != d->x1 || z != d->z1)) continue;
+          float s = (end ? 1.0f : -1.0f) * (TILE_SIZE * 0.5f - 0.15f);
+          Xf pm = xf_translate(c.x + (along_x ? s : 0.0f), y, c.z + (along_x ? 0.0f : s));
+          gfx_draw(PASS_LIT, MESH_GATE_POST, &pm, NO_TINT);
+        }
       }
     }
   }
@@ -1472,8 +1621,11 @@ static void draw_projectiles(const World *w)
         Xf m = xf_mul(xf_translate(p->pos.x, 1.0f, p->pos.z),
                       xf_mul(xf_rot_y(PI * 0.25f), xf_mul(xf_rot_x(0.733f),
                              xf_mul(xf_rot_y(heading), xf_scale(throb, 1, throb)))));
-        gfx_draw(PASS_ALPHA, MESH_BOLT, &m, RGBA32(255, 255, 255, 255));
-        if (floor_light) trail(p->pos, yaw, 0.4f, 0.8f, RGBA32(50, 240, 210, 150));
+        // Small and faint as it leaves him, so a fresh ring of bolts does not bury him.
+        float out = sat((p->age + 1) / 4.0f);
+        m = xf_mul(m, xf_scale(0.4f + 0.6f * out, 1, 0.4f + 0.6f * out));
+        gfx_draw(PASS_ALPHA, MESH_BOLT, &m, RGBA32(255, 255, 255, (int)(90 + 165 * out)));
+        if (floor_light && out >= 1.0f) trail(p->pos, yaw, 0.4f, 0.8f, RGBA32(50, 240, 210, 150));
         break;
       }
       case PK_LANCE: {
@@ -1502,6 +1654,7 @@ static void draw_hazards(const World *w)
     const Hazard *h = &w->hazards[i];
     if (!h->active) continue;
     if (h->kind == HZ_SLAM) {
+      if (h->t >= h->fuse) continue;               // it has burst: the shockwave takes over
       float k = sat((float)h->t / (float)maxi(1, h->fuse));
       bool urgent = h->fuse - h->t <= 6;
       int flash = !urgent ? 180 : (h->t & 1) == 0 ? 255 : 140;
@@ -1520,6 +1673,20 @@ static void draw_hazards(const World *w)
   }
 }
 
+// A ring of foam on the brine round whoever stands in it.
+static void draw_wakes(const World *w)
+{
+  for (int i = -1; i < MAX_ENEMIES; i++) {
+    const Enemy *e = i < 0 ? NULL : &w->enemies[i];
+    if (e && !enemy_alive(e)) continue;
+    V2 at = e ? e->pos : w->player.pos;
+    if (!on_water(w, at) || !levelmesh_visible(at, 1.0f)) continue;
+    float pulse = fm_sinf(time_s * 2.4f + i * 1.9f);
+    float r = (e ? maxf(0.5f, enemy_radius(e) + 0.15f) : 0.5f) * (1.12f + 0.07f * pulse);
+    floor_mark(MESH_RING_S, at, POOL_Y, time_s * 0.4f, r, r, RGBA32(0xb8, 0xd8, 0xd8, (int)(125 + 25 * pulse)));
+  }
+}
+
 // ---- Entry points -------------------------------------------------------------------
 
 void scene_reset(const World *w)
@@ -1534,6 +1701,12 @@ void scene_reset(const World *w)
   swing_chained = false;
   hero_wade = 0.0f;
   memset(foe_wade, 0, sizeof(foe_wade));
+  hero_yaw = yaw_of(w->player.facing);
+  hurt_age = 1000;
+  hurt_was = 0;
+  slam_tick = (uint32_t)-1000;
+  for (int i = 0; i < MAX_ENEMIES; i++) foe_hit_tick[i] = (uint32_t)-1000;
+  memset(foe_flash, 0, sizeof(foe_flash));
 }
 
 void scene_tick(const World *w)
@@ -1554,6 +1727,21 @@ void scene_tick(const World *w)
     swing_chained = hero_was == PS_ATTACK;
   hero_was = p->state;
   hero_was_t = p->state_t;
+  // A blow of his own or a lance snaps the facing; otherwise he turns at most 60 degrees a tick.
+  float want = yaw_of(p->state == PS_DODGE ? p->dodge_dir : p->facing);
+  float turn = fmodf(want - hero_yaw + 3.0f * PI, 2.0f * PI) - PI;
+  bool snap = p->state == PS_ATTACK || p->state == PS_SWEEP || p->state == PS_LANCE;
+  hero_yaw = snap ? want : hero_yaw + clampf(turn, -PI / 3.0f, PI / 3.0f);
+  hurt_age = p->hurt_flash > hurt_was ? 0 : mini(hurt_age + 1, 1000);
+  hurt_was = p->hurt_flash;
+  for (int i = 0; i < w->event_count; i++)
+    if (w->events[i].type == EV_SLAM) slam_tick = w->tick;
+  for (int i = 0; i < MAX_ENEMIES; i++) {
+    const Enemy *e = &w->enemies[i];
+    if (e->state == ES_SPAWN) foe_hit_tick[i] = (uint32_t)-1000;
+    else if (e->hit_flash > foe_flash[i]) foe_hit_tick[i] = w->tick;
+    foe_flash[i] = e->hit_flash;
+  }
   // Step down into a pool and out of it over a few ticks. A figure still rising
   // out of the floor (or an empty slot) takes its depth at once.
   hero_wade += clampf((on_water(w, p->pos) ? WADE_Y : 0.0f) - hero_wade, -0.08f, 0.08f);
@@ -1581,6 +1769,7 @@ void scene_draw(const World *w, float time)
   draw_chest(w);
   draw_exit(w);
   draw_hazards(w);
+  draw_wakes(w);
   draw_drops(w);
   for (int i = 0; i < MAX_ENEMIES; i++) draw_enemy(w, &w->enemies[i]);
   draw_projectiles(w);

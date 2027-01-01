@@ -93,9 +93,13 @@ room, the menus, the fights, the boss) to `shots/mylabel/`. Because the run is
 the same every time, `scripts/shots.sh --compare before after` pairs two sets
 picture by picture. It is how visual changes are checked.
 
-`scripts/shots.sh --motion mylabel` plays the same run and writes eight
-frames, sampled every few ticks, of each of 22 moves (attacks, dodges, deaths, the boss's
-rise) as one strip per move, for judging animation and effect timing.
+`scripts/shots.sh --motion mylabel` plays the same run and writes one strip
+per move (attacks, dodges, deaths, the boss's rise): 22 strips sampled every
+few ticks, and 11 more showing the 12 consecutive frames around the moment an
+attack lands. It is how animation and effect timing are checked.
+
+`./build.sh BENCH=1` builds the measuring ROM for real hardware; see
+[docs/MISTER.md](docs/MISTER.md).
 
 ## Documents
 

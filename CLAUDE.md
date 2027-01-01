@@ -18,11 +18,13 @@ in the ares emulator.
 | --- | --- |
 | `./build.sh` | Build `saltgrave.z64` in the pinned Docker toolchain |
 | `./build.sh AUTOPLAY=1` | Build a ROM that plays itself and logs `PERF` lines |
+| `./build.sh BENCH=1` | Build the uncapped, fixed-seed measuring ROM for hardware (combine with `FLOOR_FAST`, `VI_DEDITHER`, `LEVEL_LIGHTS`, `HUD`; see `docs/MISTER.md`) |
 | `make -f tests/Makefile` | Host tests for the game rules (must stay at 0 failed) |
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
-| `scripts/shots.sh --motion LABEL` | Eight frames of each move, sampled every 1 to 8 ticks (22 strips) into `shots/LABEL/`, for judging animation and effect timing (4 minutes) |
+| `scripts/shots.sh --motion LABEL` | 22 strips of each move sampled every few ticks, plus 11 every-tick strips of the contact frames, into `shots/LABEL/` (about 6 minutes) |
+| `scripts/shots.sh --validate LABEL` | The fixed tour with the RDP validator on; counts its messages |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
 | `python3 tools/preview.py OUT.png [RIG...]` | Software render of the character rigs (needs Pillow) |
@@ -87,5 +89,9 @@ continuously, and never more than three agents at once without asking the user.
   +x and +z sides of a room are the ones between the camera and the hero.
 - ares writes save files to disk about every 30 seconds; killing it sooner
   loses the latest save and looks like a save bug.
+- A telegraph must be as wide as the rules' hit. Review 5 asked for a 0.9 m
+  charge lane where the rules hit 1.9 m; the lane follows the rules.
+- `levelmesh.c` `tile_mats` must list every material `build_tile` emits for a
+  tile type, or that material silently does not draw.
 - `shots/` frames are the raw framebuffer. The console's video filter
   (resampling, anti-aliasing, de-dithering) is not applied to them.

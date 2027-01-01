@@ -68,9 +68,16 @@ void gfx_render_blank(color_t color);
 void gfx_overlay_end(void);
 void gfx_end(void);
 #if SHOTS
-// Like gfx_end(), but first writes the finished frame to the debug log as
-// base64 text between "SHOT begin <name>" and "SHOT end" lines.
-void gfx_end_capture(const char *name, int x0, int y0, int w, int h);   // w = 0: the whole frame
+// Like gfx_end(), but first takes windows out of the finished frame, in order.
+// Each is written to the debug log as base64 text between "SHOT begin <name>"
+// and "SHOT end" lines, or kept in `hold` to be written on a later frame.
+typedef struct {
+  const char *name;
+  int x0, y0, w, h;          // w = 0: the whole frame; outside the screen is a flat colour
+  uint16_t *hold;            // if set, copy the window here and write nothing
+  const uint16_t *from;      // if set, write these w x h pixels instead of the frame
+} GfxShot;
+void gfx_end_capture(const GfxShot *shots, int count);
 #endif
 
 int gfx_draw_count(void);
@@ -80,7 +87,11 @@ void gfx_add_tris(int n);
 // Is a box (vertex units, as the level is built) inside the camera's view?
 // Valid while a world is being rendered.
 bool gfx_box_visible(const int16_t lo[3], const int16_t hi[3]);
-// The RDP's own counters over the last frame period, in 62.5 MHz ticks.
+// The RDP's own counters over the last frame period, in 62.5 MHz ticks. clock
+// runs always, so it is only that period. buf_busy counts while commands wait
+// in the RDP's FIFO and is the load indicator. pipe_busy counts from the first
+// command to the full sync, idle gaps included. tmem_busy counts texture loads.
+// All zero under RSPQ_PROFILE (the profiler owns them) and in ares but clock.
 typedef struct { uint32_t clock, buf_busy, pipe_busy, tmem_busy; } GfxRdp;
 GfxRdp gfx_rdp_counters(void);
 int gfx_text_count(void);     // 2D text and rectangle calls last frame,

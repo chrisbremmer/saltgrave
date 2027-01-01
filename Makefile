@@ -6,6 +6,9 @@
 #                               use scripts/shots.sh, which also builds the sheets)
 #   ./build.sh SHOTS=2       -> saltgrave-motion.z64 (the same run, dumping short bursts of
 #                               consecutive frames of each move; scripts/shots.sh --motion)
+#   ./build.sh BENCH=1       -> saltgrave-bench.z64 (measuring on a console: plays one fixed fight,
+#                               no frame cap, no save, numbers on screen; takes the A/B switches)
+#   VALIDATE=1 (with any of these) adds the SDK's RDP validator, reporting to the debug log
 #
 # A/B switches for measuring on a console (overlay: L button). Each defaults to
 # the shipped behaviour; any other value builds a ROM with the switch in its name.
@@ -15,6 +18,8 @@
 #   HUD=0           no play HUD; floating numbers stay (default 1)
 AUTOPLAY ?= 0
 SHOTS ?= 0
+BENCH ?= 0
+VALIDATE ?= 0
 FLOOR_FAST ?= 1
 VI_DEDITHER ?= 1
 LEVEL_LIGHTS ?= 4
@@ -28,6 +33,10 @@ else ifeq ($(SHOTS),1)
 override AUTOPLAY := 1
 BUILD_DIR = build/shots
 ROM       = saltgrave-shots
+else ifeq ($(BENCH),1)
+override AUTOPLAY := 1
+BUILD_DIR = build/bench
+ROM       = saltgrave-bench
 else ifeq ($(AUTOPLAY),1)
 BUILD_DIR = build/autoplay
 ROM       = saltgrave-autoplay
@@ -50,6 +59,9 @@ endif
 ifneq ($(HUD),1)
 AB := $(AB)-hud$(HUD)
 endif
+ifneq ($(VALIDATE),0)
+AB := $(AB)-validate
+endif
 BUILD_DIR := $(BUILD_DIR)$(AB)
 ROM       := $(ROM)$(AB)
 
@@ -67,7 +79,8 @@ N64_ROM_REGIONFREE = 1
 
 N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY) -DSHOTS=$(SHOTS) \
               -DFLOOR_FAST=$(FLOOR_FAST) -DVI_DEDITHER=$(VI_DEDITHER) \
-              -DLEVEL_LIGHTS=$(LEVEL_LIGHTS) -DHUD=$(HUD)
+              -DLEVEL_LIGHTS=$(LEVEL_LIGHTS) -DHUD=$(HUD) \
+              -DBENCH=$(BENCH) -DVALIDATE=$(VALIDATE)
 
 src  = $(wildcard src/*.c) $(wildcard src/game/*.c) $(wildcard src/n64/*.c)
 objs = $(src:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/$(GEN)/meshes.o
@@ -95,7 +108,7 @@ $(ASSETS)/.audio: tools/gen_audio.py
 
 build/fs.stamp: $(ASSETS)/.textures $(ASSETS)/.audio
 	@rm -rf $(FS) && mkdir -p $(FS)
-	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/trim.png $(ASSETS)/seal.png
+	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/wall_c.png $(ASSETS)/trim.png $(ASSETS)/seal.png
 	$(N64_MKSPRITE) -f I4 -o $(FS) $(ASSETS)/water.png $(ASSETS)/tx_*.png
 	$(N64_MKSPRITE) -f RGBA16 -o $(FS) $(ASSETS)/icon_*.png
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_small.fnt

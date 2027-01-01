@@ -2,7 +2,8 @@
 """Turn the frames a SHOTS=1 ROM writes to the debug log into pictures.
 
     python3 tools/shots.py LOG OUT_DIR             one PNG per frame + numbered sheets
-                                                   (a SHOTS=2 log gives one strip per move)
+                                                   (a SHOTS=2 log gives one or two strips per
+                                                   move, with each tile's tick step on it)
     python3 tools/shots.py --compare DIR_A DIR_B OUT_DIR
                                                    before | after sheets, matched by name
 
@@ -52,12 +53,31 @@ def decode_frame(blob, width, height):
         rows.append(bytes(out))
     return rows
 
-def parse_log(path):
+def move_of(name):
+    """m-<move>-<n> -> <move>"""
+    return name[2:name.rindex("-")]
+
+def parse_log(path, strips=None):
+    """Returns the frames. STRIP lines (motion captures) are gathered in `strips`."""
+    strips = {} if strips is None else strips
     frames, name, size, parts = [], None, None, []
     with open(path, "r", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
-            if line.startswith("SHOT begin "):
+            if line.startswith("STRIP "):
+                words = line.split(" ")
+                if words[1] == "drop":                   # interrupted: a later one replaces it
+                    frames = [f for f in frames if not (f[0].startswith("m-") and move_of(f[0]) == words[2])]
+                    strips.pop(words[2], None)
+                elif words[1] in ("start", "contact", "missing"):
+                    info = strips.setdefault(words[2], {})
+                    fields = dict(w.split("=") for w in words[3:])
+                    if words[1] == "start": info.update(fields)
+                    elif words[1] == "contact": info.update(frame=fields["frame"], landed=fields["tick"])
+                    else: info["missing"] = True
+                else:
+                    print(line)
+            elif line.startswith("SHOT begin "):
                 _, _, name, w, h = line.split(" ")
                 size, parts = (int(w), int(h)), []
             elif line.startswith("S:") and name:
@@ -81,7 +101,7 @@ def upscale2(rows):
 
 DIGITS = {"0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111",
           "4": "101101111001001", "5": "111100111001111", "6": "111100111101111", "7": "111001001001001",
-          "8": "111101111101111", "9": "111101111001111"}
+          "8": "111101111101111", "9": "111101111001111", "x": "000101010101000"}
 
 def stamp(canvas, x0, y0, text, scale=3):
     """Draw digits, white on a black plate, into a list of bytearrays."""
@@ -110,20 +130,40 @@ def sheet(tiles, cols, labels):
         stamp(canvas, cx + 4, cy + 4, labels[i])
     return tw * cols, th * lines, [bytes(r) for r in canvas]
 
-def main_motion(frames, out):
+def main_motion(frames, strips, out):
     """Frames named m-<move>-<n>: one strip per move, in time order, 4 across."""
     moves, order = {}, []
     for name, rows in frames:
-        move = name[2:name.rindex("-")]
+        move = move_of(name)
         if move not in moves: moves[move] = []; order.append(move)
         moves[move].append(upscale2(rows))
     index = []
     for move in order:
         tiles = moves[move]
+        info = strips.get(move, {})
+        step = info.get("step", "1")
         w, h, rows = sheet(tiles, 4, [str(i + 1) for i in range(len(tiles))])
+        canvas = [bytearray(r) for r in rows]
+        tw, th = w // 4, h // ((len(tiles) + 3) // 4)
+        for i in range(len(tiles)):              # the tick step, top right of every tile
+            stamp(canvas, (i % 4 + 1) * tw - (len(step) + 1) * 12 - 7, (i // 4) * th + 4, "x" + step)
+        if "frame" in info:                      # a red bar over the tile where the attack lands
+            i = int(info["frame"]) - 1
+            if i < len(tiles):
+                cx, cy = (i % 4) * tw, (i // 4) * th
+                for y in range(cy + th - 6, cy + th):
+                    canvas[y][cx * 3:(cx + tw) * 3] = b"\xff\x20\x20" * tw
         fname = "motion-%s.png" % move
-        png_write(os.path.join(out, fname), w, h, rows)
-        index.append("%s: %d frames" % (fname, len(tiles)))
+        png_write(os.path.join(out, fname), w, h, [bytes(r) for r in canvas])
+        line = "%s: %d frames, every tick" % (fname, len(tiles)) if step == "1" else \
+               "%s: %d frames, one every %s ticks" % (fname, len(tiles), step)
+        line += " (x%s), starts run %s tick %s" % (step, info.get("run", "?"), info.get("tick", "?"))
+        if "frame" in info:
+            line += ", lands on frame %s (tick %s)" % (info["frame"], info["landed"])
+        index.append(line)
+    for move, info in strips.items():
+        if info.get("missing"):
+            index.append("motion-%s.png: MISSING, no subject passed the tests in this run" % move)
     open(os.path.join(out, "index.txt"), "w").write("\n".join(index) + "\n")
     print("%d moves, %d frames -> %s" % (len(order), len(frames), out))
 
@@ -131,11 +171,12 @@ def main_extract(log, out):
     os.makedirs(out, exist_ok=True)
     for old in os.listdir(out):
         if old.endswith(".png") or old == "index.txt": os.remove(os.path.join(out, old))
-    frames = parse_log(log)
+    strips = {}
+    frames = parse_log(log, strips)
     if not frames:
         sys.exit("no frames found in %s" % log)
     if all(name.startswith("m-") for name, _ in frames):
-        return main_motion(frames, out)
+        return main_motion(frames, strips, out)
     big, index = [], []
     for name, rows in frames:
         up = upscale2(rows)

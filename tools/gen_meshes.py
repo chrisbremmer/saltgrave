@@ -201,9 +201,9 @@ def build_player():
 # out of the flooded floor. Pale cold flesh so it reads against warm stone.
 # ---------------------------------------------------------------------------
 def build_husk():
-    flesh, flesh_dk, flesh_hi = rgb('86b3a4'), rgb('3a5c5a'), rgb('cfe6d2')
+    flesh, flesh_dk, flesh_hi = rgb('a8c4a8'), rgb('5c7e6e'), rgb('d6ead0')
     rust = rgb('4f9478')                                                  # verdigris
-    rag, rag_dk = rgb('3d4a38'), rgb('1f2a22')
+    rag, rag_dk = rgb('1c2620'), rgb('111814')
     bone, kelp, glow = rgb('e6e2cc'), rgb('24402c'), rgb('c8fff0')
     void = rgb('0b1210')
 
@@ -242,7 +242,7 @@ def build_husk():
 
     def thigh():
         m = Mesh('cloth')
-        m.limb(0.36, 0.088, 0.070, rag, rag_dk, n=4, phase=math.pi / 4)
+        m.limb(0.36, 0.088, 0.070, rag, flesh_dk, n=4, phase=math.pi / 4)     # skin shows at the knee
         return m
 
     def shin():
@@ -272,13 +272,14 @@ def build_spitter():
     belly, spine = rgb('d9c9a8'), rgb('f2ead2')
     mouth, eye, pupil = rgb('2a0a18'), rgb('ffe65a'), rgb('201008')
     sac_lo, sac_hi = rgb('58d818'), rgb('eaff9a')
+    under, under_mid = rgb('3a2448'), rgb('6a4e6c')     # on its back it must not look like a dish
 
     def plates(lo, hi):
         return lambda i: hi if i % 2 == 0 else lo
 
     body = Mesh('scale')
-    body.loft([((0, -0.24, 0.02), (0.0, 0.0), belly),
-               ((0, -0.20, 0.02), (0.30, 0.36), belly),
+    body.loft([((0, -0.24, 0.02), (0.0, 0.0), under),
+               ((0, -0.20, 0.02), (0.30, 0.36), under_mid),
                ((0, -0.06, 0.0), (0.44, 0.50), plates(shell_dk, shell)),
                ((0, 0.10, -0.02), (0.42, 0.49), plates(shell, shell_hi)),
                ((0, 0.24, -0.05), (0.28, 0.36), plates(shell, shell_hi)),
@@ -330,8 +331,8 @@ def build_spitter():
 # and fists. Slate hide, bone-white growths, cold lantern eyes.
 # ---------------------------------------------------------------------------
 def build_brute():
-    hide, hide_dk, hide_hi = rgb('4d6a7c'), rgb('22323e'), rgb('7fa3b4')
-    belly, coral, coral_hi = rgb('9fb7a8'), rgb('4e9c8a'), rgb('d4ecdc')   # cold sea-growths
+    hide, hide_dk, hide_hi = rgb('5f8f8a'), rgb('2c464a'), rgb('8cc0b2')
+    belly, coral, coral_hi = rgb('14242c'), rgb('b8f0e0'), rgb('ecfff6')   # cold sea-growths
     bone, iron, glow = rgb('e9e3cb'), rgb('3a3f47'), rgb('7ffff0')
     void = rgb('0a1014')
 
@@ -360,14 +361,18 @@ def build_brute():
         head.box((sx * 0.078 - 0.046, 0.110, 0.170), (sx * 0.078 + 0.046, 0.175, 0.212), void, skip='z')
         head.box((sx * 0.078 - 0.028, 0.124, 0.212), (sx * 0.078 + 0.028, 0.162, 0.222), glow, skip='z')
 
-    def arm():
+    def inner(m, sx):                                                          # dark inside, so the arm parts from the chest
+        return m.tint(lambda p, c: belly if p[0] * sx < -0.06 else c)
+
+    def arm(sx):
         m = Mesh('scale')
         m.limb(0.42, 0.175, 0.150, hide, hide_dk, n=6, bulge=1.12)
-        return m
+        return inner(m, sx)
 
     def forearm(sx):
         m = Mesh('scale')
         m.limb(0.42, 0.150, 0.190, hide_dk, hide, n=6, bulge=1.05)
+        inner(m, sx)
         m.ellipsoid((0, -0.52, 0.02), (0.205, 0.190, 0.215), hide_hi, hide_dk, n=6, m=3)   # fist
         for k in (-1, 0, 1):                                                   # coral knuckles
             m.spike((k * 0.10, -0.60, 0.16), 0.14, 0.05, coral, coral_hi, rx=118, rz=k * 12, n=3)
@@ -386,9 +391,9 @@ def build_brute():
     rig('BRUTE', [
         ('TORSO', torso, None, (0, 1.02, 0)),
         ('HEAD', head, 'TORSO', (0, 0.68, 0.16)),
-        ('ARM_L', arm(), 'TORSO', (-0.62, 0.50, 0.04)),
+        ('ARM_L', arm(-1), 'TORSO', (-0.62, 0.50, 0.04)),
         ('FOREARM_L', forearm(-1), 'ARM_L', (0, -0.42, 0)),
-        ('ARM_R', arm(), 'TORSO', (0.62, 0.50, 0.04)),
+        ('ARM_R', arm(1), 'TORSO', (0.62, 0.50, 0.04)),
         ('FOREARM_R', forearm(1), 'ARM_R', (0, -0.42, 0)),
         ('LEG_L', leg(), None, (-0.25, 0.80, 0)),
         ('LEG_R', leg(), None, (0.25, 0.80, 0)),
@@ -400,81 +405,92 @@ def build_brute():
 # above the floor in salt-stiff vestments, mitred, with a trident crozier.
 # ---------------------------------------------------------------------------
 def build_prior():
-    robe, robe_dk, robe_hi = rgb('12918a'), rgb('09484e'), rgb('2cc4ac')     # drowned teal
-    salt, stole, gilt = rgb('8fcab2'), rgb('4fae8c'), rgb('78c4a0')           # verdigris, never gold
-    bone, bone_dk, glow = rgb('d8d8bc'), rgb('5f7866'), rgb('7ffff0')
-    void, wood = rgb('06090c'), rgb('24342e')
+    robe, robe_dk, robe_hi = rgb('107c78'), rgb('09484e'), rgb('1fa08e')     # drowned teal
+    hem, hem_dk = rgb('0a2628'), rgb('061a1c')                                # waterlogged, near black
+    pall, pall_dk = rgb('34264a'), rgb('1c1430')                              # violet-black mantle
+    salt, gilt, verd = rgb('8fcab2'), rgb('d8a23c'), rgb('78c4a0')            # one gold accent on the teal
+    bone, bone_dk, glow = rgb('d8d8bc'), rgb('5f7866'), rgb('c8fff0')
+    void, wood = rgb('05090a'), rgb('2c4a44')
 
     def folds(col, face=None):                                                # light ridge, dark trough
         return lambda i: face if (face and i == 0) else (robe_dk if i % 2 else col)
 
     lower = Mesh('cloth')
-    lower.loft([((0, 0.10, 0.0), (0.640, 0.640), front(salt, salt, stole)),    # tide-stained hem
-                ((0, 0.22, 0.0), (0.580, 0.580), folds(robe_dk, stole)),
-                ((0, 0.62, 0.0), (0.450, 0.430), folds(robe, stole)),
-                ((0, 1.05, 0.0), (0.330, 0.290), folds(robe_hi, salt)),
-                ((0, 1.36, 0.0), (0.265, 0.215), front(robe, salt, robe))], n=10, cap1=False, uwrap=4)
+    lower.loft([((0, 0.10, 0.0), (0.640, 0.640), front(hem, gilt, hem_dk)),    # the stole runs down the front
+                ((0, 0.22, 0.0), (0.580, 0.580), lambda i: gilt if i == 0 else (hem_dk if i % 2 else hem)),
+                ((0, 0.62, 0.0), (0.450, 0.430), folds(robe, gilt)),
+                ((0, 1.05, 0.0), (0.330, 0.290), folds(robe_hi, gilt)),
+                ((0, 1.36, 0.0), (0.265, 0.215), front(robe, gilt, robe))], n=10, cap1=False, uwrap=4)
     lower._map(lambda p: (p[0], p[1] + (0.11 if p[1] < 0.15 and
                                         math.sin(5 * math.atan2(p[0], p[2])) > 0.2 else 0.0), p[2]))
+
+    def narrow(p):                                    # pull the two seams beside the front in: a stole, not a slab
+        a, r = math.atan2(p[0], p[2]), math.hypot(p[0], p[2])
+        if abs(abs(a) - math.pi / 5) < 0.01:
+            a *= 0.55
+        return (r * math.sin(a), p[1], r * math.cos(a))
+    lower._map(narrow)
     lower.loft([((0, 0.30, 0), (0.50, 0.50), void),                            # darkness under the hem
                 ((0, 0.34, 0), (0.0, 0.0), void)], n=10, cap1=False)
 
     torso = Mesh('cloth')
-    torso.loft([((0, -0.02, 0.0), (0.255, 0.205), front(robe_dk, bone_dk)),
-                ((0, 0.28, 0.02), (0.330, 0.235), front(robe, bone)),
-                ((0, 0.47, 0.02), (0.350, 0.235), front(robe_hi, bone)),
-                ((0, 0.58, 0.02), (0.130, 0.115), bone_dk)], n=8)
-    torso.loft([((0, 0.36, 0.01), (0.520, 0.300), front(salt, salt, stole)),           # mantle, pale edged
-                ((0, 0.50, 0.01), (0.400, 0.260), front(stole, salt)),
-                ((0, 0.60, 0.01), (0.170, 0.150), bone_dk)], n=8, cap1=False)
+    torso.loft([((0, -0.02, 0.0), (0.255, 0.205), front(robe_dk, gilt)),
+                ((0, 0.28, 0.02), (0.330, 0.235), front(robe, gilt)),
+                ((0, 0.47, 0.02), (0.350, 0.235), front(pall, gilt)),
+                ((0, 0.58, 0.02), (0.130, 0.115), pall_dk)], n=8)
+    torso.loft([((0, 0.36, 0.01), (0.520, 0.300), front(pall, gilt)),                  # mantle
+                ((0, 0.50, 0.01), (0.400, 0.260), front(pall, gilt)),
+                ((0, 0.60, 0.01), (0.170, 0.150), pall_dk)], n=8, cap1=False)
     for sx in (-1, 1):
-        torso.spike((sx * 0.44, 0.46, 0.0), 0.30, 0.07, salt, bone, rz=-sx * 38, n=4)
-        torso.spike((sx * 0.33, 0.52, -0.10), 0.22, 0.055, salt, bone, rz=-sx * 14, rx=-20, n=4)
+        torso.spike((sx * 0.44, 0.46, 0.0), 0.30, 0.07, pall, salt, rz=-sx * 38, n=4)
+        torso.spike((sx * 0.33, 0.52, -0.10), 0.22, 0.055, pall, salt, rz=-sx * 14, rx=-20, n=4)
 
     head = Mesh('bone')
     head.ellipsoid((0, 0.14, 0.02), (0.170, 0.185, 0.190), bone, bone_dk, n=8, m=4)
     head.ellipsoid((0, -0.01, 0.08), (0.095, 0.070, 0.095), bone_dk, void, n=5, m=2)       # jaw
-    head.loft([((0, 0.20, 0.0), (0.175, 0.165), salt),                         # mitre
-               ((0, 0.27, 0.0), (0.185, 0.150), front(robe, bone)),
-               ((0, 0.52, 0.0), (0.150, 0.085), front(robe_hi, bone)),
-               ((0, 0.74, 0.0), (0.0, 0.0), bone)], n=8, cap1=False)
+    head.tint(lambda p, c: void if p[2] > 0.06 else c)                         # the face is a black recess
+    head.loft([((0, 0.20, 0.0), (0.175, 0.165), gilt),                         # mitre, gold banded
+               ((0, 0.27, 0.0), (0.185, 0.150), front(robe, gilt)),
+               ((0, 0.52, 0.0), (0.150, 0.085), front(robe_hi, gilt)),
+               ((0, 0.74, 0.0), (0.0, 0.0), gilt)], n=8, cap1=False)
     for sx in (-1, 1):
         head.box((sx * 0.068 - 0.046, 0.095, 0.150), (sx * 0.068 + 0.046, 0.170, 0.196), void, skip='z')
 
     eyes = Mesh(emissive=True)                                                 # corpse-light in the sockets
     for sx in (-1, 1):
-        eyes.box((sx * 0.072 - 0.032, 0.108, 0.200), (sx * 0.072 + 0.032, 0.156, 0.224), glow, skip='zXxYy')   # front face only
+        eyes.box((sx * 0.072 - 0.038, 0.106, 0.200), (sx * 0.072 + 0.038, 0.158, 0.224), glow, skip='zXxYy')   # front face only
 
-    # The crozier arm is far paler than the robe and thicker than its twin, so
-    # the staff reads as held and not as a pole standing beside him.
-    pale, pale_dk, ivory = rgb('b6e4cc'), rgb('74b49c'), rgb('f4f2d6')
+    # The crozier arm is brighter than its twin and its hand thicker, so the
+    # staff reads as held and not as a pole standing beside him.
+    ivory = rgb('f4f2d6')
 
-    def arm(col=robe, col_dk=robe_dk, cuff=stole):
+    def arm(col=pall, col_dk=robe_dk, cuff=robe_hi):
         m = Mesh('cloth')
         m.limb(0.44, 0.105, 0.130, col, col_dk, n=6)
         m.loft([((0, -0.62, -0.03), (0.175, 0.175), cuff),                      # hanging sleeve
                 ((0, -0.40, 0.0), (0.135, 0.135), col_dk)], n=6, cap1=False)
         return m
 
-    def forearm(thick=1.0, col=bone, col_dk=bone_dk):
+    def forearm(thick=1.0, col=bone, col_dk=bone_dk, reach=0.0):
         m = Mesh('bone')
         m.limb(0.40, 0.046 * thick, 0.038 * thick, col_dk, col, n=4)
         m.ellipsoid((0, -0.445, 0.0), (0.055 * thick, 0.065 * thick, 0.060 * thick), col, col_dk, n=5, m=2)
         for k in (-1, 0, 1):
             m.spike((k * 0.03 * thick, -0.49, 0.01), 0.13, 0.016 * thick, col, rx=172, rz=k * 14, n=3)
-        return m
+        return m.rot_z(-reach)                                                 # bent in toward the body
 
     staff = Mesh('wood')
     staff.loft([((0, -1.05, 0), (0.0, 0.0), wood),
                 ((0, -0.95, 0), (0.032, 0.032), wood),
-                ((0, 1.30, 0), (0.030, 0.030), scale_col(wood, 1.5)),
-                ((0, 1.36, 0), (0.075, 0.075), gilt),
-                ((0, 1.44, 0), (0.035, 0.035), gilt)], n=5)
-    staff.box((-0.30, 1.42, -0.035), (0.30, 1.49, 0.035), gilt)
+                ((0, 1.30, 0), (0.030, 0.030), scale_col(wood, 1.3)),
+                ((0, 1.36, 0), (0.075, 0.075), verd),
+                ((0, 1.44, 0), (0.035, 0.035), verd)], n=5)
+    staff.loft([((0, 0.06, 0), (0.0, 0.0), gilt),                              # gold collar above the grip
+                ((0, 0.14, 0), (0.080, 0.080), gilt),
+                ((0, 0.24, 0), (0.0, 0.0), gilt)], n=4, cap1=False)
+    staff.box((-0.30, 1.42, -0.035), (0.30, 1.49, 0.035), verd)
     for x, h in ((-0.27, 0.42), (0.0, 0.62), (0.27, 0.42)):                    # trident tines
-        staff.spike((x, 1.47, 0), h, 0.045, gilt, salt, n=4)
-    for sx in (-1, 1):
-        staff.spike((sx * 0.30, 1.455, 0), 0.12, 0.04, gilt, rz=-sx * 100, n=4)
+        staff.spike((x, 1.47, 0), h, 0.045, verd, salt, n=4)
 
     orb = Mesh(emissive=True)                                                  # the corpse-light it carries
     orb.ellipsoid((0, 0, 0), (0.11, 0.13, 0.11), rgb('eafff8'), rgb('30d8b8'), n=6, m=3)
@@ -486,9 +502,9 @@ def build_prior():
         ('EYES', eyes, 'HEAD', (0, 0, 0)),
         ('ARM_L', arm(), 'TORSO', (-0.41, 0.47, 0)),
         ('FOREARM_L', forearm(), 'ARM_L', (0, -0.44, 0)),
-        ('ARM_R', arm(pale, pale_dk, ivory), 'TORSO', (0.41, 0.47, 0)),
-        ('FOREARM_R', forearm(1.5, ivory, pale), 'ARM_R', (0, -0.44, 0)),
-        ('STAFF', staff, 'FOREARM_R', (0, -0.46, 0.03)),
+        ('ARM_R', arm(pall, robe_hi, salt), 'TORSO', (0.37, 0.47, 0)),
+        ('FOREARM_R', forearm(1.5, ivory, salt, reach=22), 'ARM_R', (0, -0.44, 0)),
+        ('STAFF', staff, 'FOREARM_R', (-0.167, -0.413, 0.0)),                  # in the middle of the hand
         ('ORB', orb, 'STAFF', (0, 1.72, 0.10)),
     ], height=2.9, floor_shade=0.72)
 
@@ -565,6 +581,19 @@ def build_props():
             gate.quad((x, y - 0.08, 0.11), (x + 0.08, y, 0.11), (x, y + 0.08, 0.11),
                       (x - 0.08, y, 0.11), tip)
     reg('GATE', gate)
+
+    # A gate on the camera side of its room: a knee-high bar over a lit sill, slung
+    # between two posts, so it shuts the way without hiding anyone.
+    low = Mesh('metal', ao=1.0)                                               # one 2 m section
+    low.box((-1.0, 0.44, -0.12), (1.0, 0.72, 0.12), iron_dk, top=iron_lit, skip='zxXy')
+    low.box((-1.0, 0.0, 0.18), (1.0, 0.13, 0.44), rgb('c07828'), top=rgb('ffbc58'), skip='zxXy')  # the sill
+    for x in (-0.5, 0.0, 0.5):                                                # heavy links hung on the bar
+        low.quad((x, 0.30, 0.13), (x + 0.15, 0.58, 0.13), (x, 0.86, 0.13), (x - 0.15, 0.58, 0.13), tip)
+    reg('GATE_LOW', low)
+    post = Mesh('metal', ao=0.7)
+    post.box((-0.13, 0.0, -0.13), (0.13, 1.25, 0.13), iron_dk, top=iron_lit, skip='zy')
+    post.prism(4, 1.25, 1.52, 0.16, 0.0, rgb('c89a58'), caps='', phase=math.pi / 4)
+    reg('GATE_POST', post)
 
     sconce = Mesh(ao=0.8)                                                     # wall torch bracket, faces +Z
     sconce.box((-0.05, -0.34, 0.0), (0.05, -0.26, 0.26), iron)
@@ -680,11 +709,11 @@ def build_decor():
     reg('BRAZIER', brazier)
 
     sarc = Mesh('stone', ao=0.6)                                              # long axis along Z
-    sarc.taper(0.0, 0.14, 1.06, 2.14, 1.00, 2.08, stone_dk)
-    sarc.taper(0.14, 0.64, 0.86, 1.94, 0.94, 2.02, stone)
-    sarc.taper(0.64, 0.76, 1.04, 2.12, 0.92, 2.00, stone_hi)
-    sarc.ellipsoid((0, 0.80, -0.08), (0.24, 0.13, 0.66), stone_hi, stone, n=6, m=3)     # effigy
-    sarc.ellipsoid((0, 0.86, 0.66), (0.15, 0.13, 0.16), stone_hi, stone, n=6, m=3)
+    sarc.taper(0.0, 0.09, 1.06, 2.14, 1.00, 2.08, stone_dk)                   # a low tomb: nobody
+    sarc.taper(0.09, 0.36, 0.86, 1.94, 0.94, 2.02, stone)                      # hides behind it
+    sarc.taper(0.36, 0.46, 1.04, 2.12, 0.92, 2.00, stone_hi)
+    sarc.ellipsoid((0, 0.49, -0.08), (0.24, 0.11, 0.66), stone_hi, stone, n=6, m=3)     # effigy
+    sarc.ellipsoid((0, 0.54, 0.66), (0.15, 0.11, 0.16), stone_hi, stone, n=6, m=3)
     reg('SARCOPHAGUS', sarc)
 
     statue = Mesh('stone', ao=0.55)                                           # a hooded mourner
@@ -811,8 +840,8 @@ def build_decals():
                     mesh.poly([pt(i, r0), pt(i, r1), pt(i + 1, r1), pt(i + 1, r0)], W, alphas=[al0, al1, al1, al0])
         return mesh
 
-    # Area warning: a faint field, a bright rim just inside and a soft edge.
-    reg('DISC', bands(Mesh(emissive=True), [(0, 24), (0.70, 56), (0.92, 255), (1.0, 0)], n=16))
+    # Area warning: a bright rim just inside, feathered inward, and a soft edge.
+    reg('DISC', bands(Mesh(emissive=True), [(0.55, 0), (0.92, 255), (1.0, 0)], n=16))
 
     soft = Mesh(emissive=True)                                                # opaque centre, clear rim
     for i in range(N):
@@ -829,20 +858,24 @@ def build_decals():
     reg('RING', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=18))
     reg('RING_S', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=12))
 
-    def front_fill(mesh, n, a0, a1):
-        """A wind-up's growing fill: clear at the centre, rising to its own
-        bright leading edge."""
+    def front_fill(mesh, n, a0, a1, r0=0.0):
+        """A wind-up's growing fill: clear at the centre (from `r0` out, so the
+        invisible middle costs no fill), rising to its own bright leading edge."""
         body = (255, 165, 150)
 
         def pt(i, r):
             a = a0 + (a1 - a0) * i / n
             return (math.sin(a) * r, 0.0, math.cos(a) * r)
         for i in range(n):
-            mesh.poly([pt(i, 0), pt(i, 0.93), pt(i + 1, 0.93)], W, cols=[body, W, W], alphas=[0, 255, 255])
+            if r0 == 0:
+                mesh.poly([pt(i, 0), pt(i, 0.93), pt(i + 1, 0.93)], W, cols=[body, W, W], alphas=[0, 255, 255])
+            else:
+                mesh.poly([pt(i, r0), pt(i, 0.93), pt(i + 1, 0.93), pt(i + 1, r0)], W, cols=[body, W, W, body],
+                          alphas=[0, 255, 255, 0])
             mesh.poly([pt(i, 0.93), pt(i, 1.0), pt(i + 1, 1.0), pt(i + 1, 0.93)], W, alphas=[255, 0, 0, 255])
         return mesh
 
-    reg('DISC_WAVE', front_fill(Mesh(emissive=True), 12, 0.0, 2 * math.pi))
+    reg('DISC_WAVE', front_fill(Mesh(emissive=True), 12, 0.0, 2 * math.pi, 0.55))
 
     def sector(half, segs, reach):
         """Melee warning pointing +Z, `half` degrees each way: only an outline.
@@ -863,11 +896,18 @@ def build_decals():
                           alphas=[60 * k0, 230 * k0, 230 * k1, 60 * k1])
         return mesh
 
+    def rim(half, segs):
+        """The long cleave's warning: a thin arc alone, with no side lines."""
+        return bands(Mesh(emissive=True), [(0.94, 0), (0.972, 255), (1.0, 0)], n=segs,
+                     a0=math.radians(-half), a1=math.radians(half))
+
     # The three melee arcs, matching the cosines the rules test against.
     for name, half, segs, reach in (('', 55, 6, 2.9), ('_BRUTE', 65, 7, 3.1),     # husk strike, brute swipe
                                     ('_CLEAVE', 80, 10, 5.15)):                   # the Prior's cleave
-        reg('CONE' + name, sector(half, segs, reach))
-        reg('CONE_FILL' + name, front_fill(Mesh(emissive=True), segs, math.radians(-half), math.radians(half)))
+        cleave = name == '_CLEAVE'
+        reg('CONE' + name, rim(half, 2 * segs) if cleave else sector(half, segs, reach))
+        reg('CONE_FILL' + name, front_fill(Mesh(emissive=True), segs, math.radians(-half), math.radians(half),
+                                           0.4 if cleave else 0.0))
 
     # Cinder Sweep's ring of fire: a white-hot inner rim burning out to red.
     fire = Mesh(emissive=True)
@@ -922,7 +962,7 @@ def build_decals():
 
     def cross(t):
         a = math.radians(-75 + 150 * t)
-        w = math.sin(math.pi * t ** 1.6)                          # peak near t = 0.65
+        w = math.sin(math.pi * t ** 2.2) * (0.3 + 0.7 * t)        # bright at the leading end only
         r_in = 1 - 0.50 * math.sin(math.pi * t)
         out = []
         for r, col, al in ((r_in, ember, 0), (1 - (1 - r_in) * 0.24, W, int(255 * w)), (1.04, body, 0)):
@@ -935,6 +975,24 @@ def build_decals():
             quad = [c0[k], c0[k + 1], c1[k + 1], c1[k]]
             slash.poly([q[0] for q in quad], W, cols=[q[1] for q in quad], alphas=[q[2] for q in quad])
     reg('SLASH', slash)
+
+    # An enemy's blow: the same crescent, thinner (less to blend at a cleave's
+    # reach) and white, so that the tint alone colours it.
+    foe = Mesh(emissive=True)
+
+    def foe_cross(t):
+        a = math.radians(-75 + 150 * t)
+        w = math.sin(math.pi * t ** 1.5)
+        r_in = 1 - 0.30 * math.sin(math.pi * t)
+        return [((math.sin(a) * r, 0, math.cos(a) * r), al)
+                for r, al in ((r_in, 0), (1 - (1 - r_in) * 0.22, int(255 * w)), (1.04, 0))]
+
+    for i in range(seg):
+        c0, c1 = foe_cross(i / seg), foe_cross((i + 1) / seg)
+        for k in range(2):
+            quad = [c0[k], c0[k + 1], c1[k + 1], c1[k]]
+            foe.poly([q[0] for q in quad], W, alphas=[q[1] for q in quad])
+    reg('SLASH_FOE', foe)
 
     # Floor strips: 1 wide, 1 long along +Z. Each entry of `parts` is a run of
     # (x, alpha, colour) across the strip; `zs` is (z, alpha) along it. Gaps
@@ -949,9 +1007,9 @@ def build_decals():
         reg(name, strip)
 
     both_ends = [(0.0, 0.0), (0.10, 1.0), (0.75, 0.8), (1.0, 0.0)]
-    # Charge lane: two soft rails and nothing between them but the growing fill.
-    lane('STRIP', [[(-0.5, 0, W), (-0.40, 255, W), (-0.22, 0, W)], [(0.22, 0, W), (0.40, 255, W), (0.5, 0, W)]],
-         both_ends)
+    # Charge lane: two thin edge lines and nothing between them but the growing fill.
+    lane('STRIP', [[(-0.5, 0, W), (-0.46, 255, W), (-0.40, 255, W), (-0.36, 0, W)],
+                   [(0.36, 0, W), (0.40, 255, W), (0.46, 255, W), (0.5, 0, W)]], both_ends)
     # Aim line: a bright core with soft, redder sides.
     side = (255, 120, 90)
     lane('LINE', [[(-0.5, 0, side), (0.0, 255, W), (0.5, 0, side)]], both_ends)

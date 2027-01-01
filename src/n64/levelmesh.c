@@ -8,6 +8,7 @@
 #define WALL_LOW 0.55f                   // knee height; also the top a standing brazier sits on
 #define BASE_H 0.5f                      // height of the dressed base course
 #define TORCH_H 2.05f
+#define BRAZIER_LIGHT_H 1.60f            // braziers are baked from here, however low the bowl stands
 #define FOUNDATION 2.5f                  // how far outer wall faces drop into the dark
 #define PX 16.0f                         // texels per metre: a 64-texel texture spans two tiles,
                                          // so it is magnified about 2x on screen and filtered smooth
@@ -17,7 +18,7 @@
 #define WATER_Y -0.1875f                 // the pool lies sunk below the paving (3 model units)
 #define FOAM_Y (WATER_Y + 0.0625f)       // one unit proud of the water, so the two never fight
 
-enum { MAT_FLOOR_A = 0, MAT_FLOOR_B, MAT_WALL_A, MAT_WALL_B, MAT_TRIM, MAT_WATER, MAT_SEAL, MAT_COUNT };
+enum { MAT_FLOOR_A = 0, MAT_FLOOR_B, MAT_WALL_A, MAT_WALL_B, MAT_TRIM, MAT_WATER, MAT_SEAL, MAT_WALL_C, MAT_COUNT };
 enum { PIL_COLUMN = 0, PIL_BROKEN, PIL_BRAZIER, PIL_SARCOPHAGUS, PIL_STATUE };
 enum { TH_CORRIDOR = 0, TH_SLUICE, TH_OSSUARY, TH_RELIQUARY, TH_NAVE, TH_CHANCEL };
 
@@ -178,7 +179,8 @@ static void light_at(float x, float y, float z, float nx, float ny, float nz, fl
   int n = near ? near_n : torch_n;
   for (int i = 0; i < n; i++) {
     const Torch *t = &torches[near ? near_torch[i] : i];
-    float dx = t->pos.x - x, dy = t->pos.y - y, dz = t->pos.z - z;
+    float ly = t->brazier ? BRAZIER_LIGHT_H : t->pos.y;
+    float dx = t->pos.x - x, dy = ly - y, dz = t->pos.z - z;
     float d2 = dx * dx + dy * dy + dz * dz;
     if (d2 >= t->radius * t->radius) continue;
     float d = sqrtf(d2);
@@ -312,6 +314,7 @@ static void quad(BVert a, BVert b, BVert c, BVert d)
 // ---- Geometry -----------------------------------------------------------------
 
 static float face_px = PX;               // texels per metre for vertical faces being built
+static float face_u0 = -1.0f;            // fixed left texel of a face, or -1 to run on
 
 static V3 face_pos(const Face *f, float t, float y)
 {
@@ -326,7 +329,7 @@ static void face_quad(const Face *f, float t0, float t1, float y0, float y1, flo
   const float ts[4] = {t0, t1, t1, t0}, ys[4] = {y0, y0, y1, y1};
   // The texture runs on across neighbouring tiles: odd tiles start half way along it.
   float along = f->axis == 0 ? f->oz : f->ox;
-  float u0 = fmodf(floorf(along / TILE_SIZE + 0.001f) * TILE_SIZE * face_px, 64.0f);
+  float u0 = face_u0 >= 0.0f ? face_u0 : fmodf(floorf(along / TILE_SIZE + 0.001f) * TILE_SIZE * face_px, 64.0f);
   BVert v[4];
   for (int i = 0; i < 4; i++) {
     V3 p = face_pos(f, ts[i], ys[i]);
@@ -418,21 +421,33 @@ static float brightness(uint32_t c)
   return ((c >> 24) + ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF)) / 3.0f;
 }
 
-// The chancel's plain paving is dim slate that falls away from the middle, so
-// that the teal Prior reads against it. Colour pools only under the braziers.
+// The chancel's plain paving is dim slate that falls away a little from the
+// middle, so that the teal Prior reads against it. The amber inlay spills a
+// metre of warmth onto it and each teal brazier lays a broad pool.
 static uint32_t arena_colour(float x, float z, uint32_t baked)
 {
   const Room *r = &lv->rooms[lv->boss_room];
   float dx = x - (r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, dz = z - (r->z0 + r->z1 + 1) * 0.5f * TILE_SIZE;
-  float lum = brightness(baked) * (1.0f - 0.45f * clampf((sqrtf(dx * dx + dz * dz) - 3.5f), 0.0f, 1.0f));
-  float c[3] = {lum * 0.96f, lum * 0.88f, lum * 1.00f};
+  float lum = brightness(baked) * (1.0f - 0.30f * clampf((sqrtf(dx * dx + dz * dz) - 3.5f), 0.0f, 1.0f));
+  // Never darker than a cold slate, or the joints are lost.
+  float c[3] = {fmaxf(lum * 0.96f, 96.0f), fmaxf(lum * 0.90f, 112.0f), fmaxf(lum * 1.08f, 150.0f)};
+  float mx = 0, mz = 0, hx = 0, hz = 0;
+  medallion((r->x0 + r->x1) / 2, (r->z0 + r->z1) / 2, &mx, &mz, &hx, &hz);   // where the inlay lies
+  float ox = fmaxf(fabsf(x - mx) - hx, 0.0f), oz = fmaxf(fabsf(z - mz) - hz, 0.0f);
+  float spill = clampf(1.0f - sqrtf(ox * ox + oz * oz), 0.0f, 1.0f) * 0.85f;
+  static const float warm[3] = {210.0f, 150.0f, 84.0f};
+  for (int i = 0; i < 3; i++) c[i] += (warm[i] - c[i]) * spill;
   for (int i = 0; i < torch_n; i++) {
     const Torch *t = &torches[i];
     if (!t->brazier) continue;
     float ex = t->pos.x - x, ez = t->pos.z - z, d2 = ex * ex + ez * ez;
-    if (d2 >= 3.6f * 3.6f) continue;
-    float k = 1.0f - sqrtf(d2) / 3.6f;
-    c[0] += t->r * k * 170.0f; c[1] += t->g * k * 170.0f; c[2] += t->b * k * 170.0f;
+    if (t->g > t->r) {                                   // the Prior's fires: a 3 m pool
+      float k = clampf((3.6f - sqrtf(d2)) / 2.4f, 0.0f, 1.0f);
+      c[0] += k * 40.0f; c[1] += k * 150.0f; c[2] += k * 118.0f;
+    } else if (d2 < 3.6f * 3.6f) {
+      float k = 1.0f - sqrtf(d2) / 3.6f;
+      c[0] += t->r * k * 170.0f; c[1] += t->g * k * 170.0f; c[2] += t->b * k * 170.0f;
+    }
   }
   return rgb_clamped(c[0], c[1], c[2]);
 }
@@ -452,28 +467,29 @@ static float shore_dist(int x, int z, float vx, float vz)
   return d;
 }
 
-// A point of the brine in tile (x, z), pale where it laps at stone and dark in
-// the middle. The 32-texel texture repeats every two tiles across and every four
-// along, so it has to wrap exactly on those boundaries.
+// A point of the brine in tile (x, z): nearly black in a half-metre band inside
+// the stone, and open water beyond. The 32-texel texture repeats every two tiles
+// across and every four along, so it has to wrap exactly on those boundaries.
 static BVert water_vert(int x, int z, float vx, float y, float vz, bool foam)
 {
   float u = (x & 1) * 16.0f + (vx - x * TILE_SIZE) * 8.0f;
   float v = (z & 3) * 8.0f + (vz - z * TILE_SIZE) * 4.0f;
-  float t = fminf(shore_dist(x, z, vx, vz) / 3.0f, 1.0f);
+  float sd = shore_dist(x, z, vx, vz);
+  float t = fminf(sd / 3.0f, 1.0f);
   float gain = 1.10f - 0.62f * t * (2.0f - t);
   // Slow dark and light patches, so the repeating streaks do not look ruled.
   gain *= 0.80f + (hash2((int)lroundf(vx) + 5, (int)lroundf(vz) + 9) & 15) * 0.027f;
   uint32_t c = bake(vx, y, vz, 0, 1, 0, gain);
+  bool band = sd < 0.75f;
+  // Vertex colours are about twice what shows: the texture averages near half.
+  if (band) c = 0x0F2A41FFu;                               // #07141f on screen
   if (foam) {
-    // Broken pale scum: thick in some places and washed away to nothing in others.
-    uint32_t h = hash2((int)lroundf(vx) + 31, (int)lroundf(vz) + 17);
-    int k = (int)(h & 15);
-    if (k >= 5) {
-      k = 40 + k * 11;
-      int r = clampi((int)(c >> 24) * 2, k * 3 / 4, 255);
-      int g = clampi((int)((c >> 16) & 0xFF) * 2, k, 255);
-      int b = clampi((int)((c >> 8) & 0xFF) * 2, k + 8, 255);
-      c = ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 0xFF;
+    // Broken pale scum (#b8d8d8): alpha 40 to 140, washed away here and there.
+    uint32_t h = hash2((int)lroundf(vx * 2) + 31, (int)lroundf(vz * 2) + 17);
+    if ((h & 15) >= 4) {
+      float a = (40 + (int)((h >> 4) % 101)) / 255.0f;
+      c = rgb_clamped((c >> 24) + (368.0f - (c >> 24)) * a, ((c >> 16) & 0xFF) + (432.0f - ((c >> 16) & 0xFF)) * a,
+                      ((c >> 8) & 0xFF) + (432.0f - ((c >> 8) & 0xFF)) * a);
     }
   }
   // Nearby flames lay a warm sheen on the brine.
@@ -486,6 +502,7 @@ static BVert water_vert(int x, int z, float vx, float y, float vz, bool foam)
     float k = 1.0f - sqrtf(d2) / 10.0f;
     warm = fmaxf(warm, k * k);
   }
+  if (band) warm *= 0.25f;
   c = rgb_clamped((c >> 24) + warm * 210.0f, ((c >> 16) & 0xFF) + warm * 120.0f, ((c >> 8) & 0xFF) * (1.0f - warm));
   return mk(vx, y, vz, 0, 1, 0, c, u, v);
 }
@@ -493,7 +510,7 @@ static BVert water_vert(int x, int z, float vx, float y, float vz, bool foam)
 // How far the foam reaches from a point on the shore line.
 static float foam_reach(float x, float z)
 {
-  return 0.08f + (hash2((int)lroundf(x), (int)lroundf(z)) & 7) * 0.053f;
+  return 0.16f + (hash2((int)lroundf(x), (int)lroundf(z)) & 7) * 0.046f;
 }
 
 // The foam along every stone edge of a water tile, mitred where two edges meet,
@@ -530,28 +547,39 @@ static void foam(int x, int z)
   }
 }
 
-// One vertex of the wet kerb round the brine, one unit proud of the paving. It
-// samples the same plain part of the trim texture as a cap's edge.
+// One vertex of the kerb round the brine, one unit proud of the paving. It
+// samples the same plain part of the trim texture as a cap's edge, which is
+// about half grey, so these colours show near #6c7884.
 static BVert kerb_vert(float x, float z, float along, float across)
 {
-  uint32_t c = cap_colour(x, 0.0f, z, 2.3f, 128);
-  c = rgb_clamped((c >> 24) * 0.92f, (c >> 16) & 0xFF, ((c >> 8) & 0xFF) * 1.08f);
-  return mk(x, 0.0625f, z, 0, 1, 0, c, along, across);
+  float k = 0.80f + 0.20f * clampf(brightness(bake(x, 0.0f, z, 0, 1, 0, 1.0f)) / 160.0f, 0.0f, 1.25f);
+  return mk(x, 0.0625f, z, 0, 1, 0, rgb_clamped(196.0f * k, 236.0f * k, 255.0f * k), along, across);
 }
 
-// The dark face of the paving where it drops to the brine, under a pale wet
-// edge. Only the two sides that look toward the camera are ever seen.
+// The side of the kerb where it drops to the brine: slate (#2a333d on screen).
+static void kerb_side(const Face *f, float t0, float t1)
+{
+  float nx = f->axis == 0 ? 1.0f : 0.0f, nz = 1.0f - nx;
+  const float ts[4] = {t0, t1, t1, t0}, ys[4] = {WATER_Y, WATER_Y, 0.0625f, 0.0625f};
+  BVert v[4];
+  for (int i = 0; i < 4; i++) {
+    V3 p = face_pos(f, ts[i], ys[i]);
+    v[i] = mk(p.x, p.y, p.z, nx, 0, nz, 0x566A80FFu, ts[i] * PX, i < 2 ? 13.0f : 9.0f);
+  }
+  quad(v[0], v[1], v[2], v[3]);
+}
+
+// The paving's edge round the brine: a stone kerb and its side face. Only the
+// two sides that look toward the camera are ever seen.
 static void water_lip(int x, int z)
 {
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
   uint8_t west = level_tile(lv, x - 1, z), north = level_tile(lv, x, z - 1);
   bool w = west != T_WATER && west != T_VOID, n = north != T_WATER && north != T_VOID;
-  const float wide = 0.125f;
+  const float wide = 0.25f;
   for (int i = 0; i < 2; i++) {
-    if (w)
-      face_quad(&(Face){0, x0, z0 + TILE_SIZE}, i, i + 1, WATER_Y, 0.0625f, 0.10f, 0.42f, 0.4f);
-    if (n)
-      face_quad(&(Face){1, x0, z0}, i, i + 1, WATER_Y, 0.0625f, 0.10f, 0.42f, 0.4f);
+    if (w) kerb_side(&(Face){0, x0, z0 + TILE_SIZE}, i, i + 1);
+    if (n) kerb_side(&(Face){1, x0, z0}, i, i + 1);
   }
   if (w)
     quad(kerb_vert(x0 - wide, z0 + TILE_SIZE, 0, 9), kerb_vert(x0, z0 + TILE_SIZE, 0, 13),
@@ -617,6 +645,20 @@ static void inlay_tile(int x, int z, float mx, float mz, float hx, float hz)
   }
 }
 
+// Is this one of the two ring tiles nearest the chest?
+static bool by_chest(const Room *r, int x, int z)
+{
+  float own = v2_len(v2_sub(level_tile_center(x, z), lv->chest_pos));
+  int nearer = 0;
+  for (int tz = r->z0 + 1; tz <= r->z1 - 1; tz++)
+    for (int tx = r->x0 + 1; tx <= r->x1 - 1; tx++) {
+      if (tx != r->x0 + 1 && tx != r->x1 - 1 && tz != r->z0 + 1 && tz != r->z1 - 1) continue;
+      float d = v2_len(v2_sub(level_tile_center(tx, tz), lv->chest_pos));
+      if (d < own - 0.01f || (d < own + 0.01f && (tz < z || (tz == z && tx < x)))) nearer++;
+    }
+  return nearer < 2;
+}
+
 static void floor_tile(int x, int z, bool water)
 {
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE;
@@ -638,7 +680,7 @@ static void floor_tile(int x, int z, bool water)
       const Room *r = &lv->rooms[room];
       int in_x = x - r->x0 < r->x1 - x ? x - r->x0 : r->x1 - x;
       int in_z = z - r->z0 < r->z1 - z ? z - r->z0 : r->z1 - z;
-      ring = (in_x < in_z ? in_x : in_z) == 1;
+      ring = (in_x < in_z ? in_x : in_z) == 1 && !(room == lv->chest_room && by_chest(r, x, z));
     }
     int quarter = ring ? 0 : 1 + (int)(h % 3);
     qu = quarter & 1; qv = quarter >> 1;
@@ -649,6 +691,9 @@ static void floor_tile(int x, int z, bool water)
     for (int i = 0; i < 3; i++) {
       float vx = x0 + i * 1.0f, vz = z0 + j * 1.0f;
       if (water) {
+        // Beside stone the middle line moves to half a metre out, to hold the dark band.
+        if (i == 1) vx += level_tile(lv, x - 1, z) != T_WATER ? -0.5f : level_tile(lv, x + 1, z) != T_WATER ? 0.5f : 0.0f;
+        if (j == 1) vz += level_tile(lv, x, z - 1) != T_WATER ? -0.5f : level_tile(lv, x, z + 1) != T_WATER ? 0.5f : 0.0f;
         g[j][i] = water_vert(x, z, vx, WATER_Y, vz, false);
         continue;
       }
@@ -687,21 +732,26 @@ static void foundation(const Face *f, float y0, float y1, float g1, float v_top)
 static void wall_side(const Face *f, float lo, float h, int wall_mat, bool pilaster)
 {
   bool tall = h > 2.0f;
-  face_px = wall_mat == MAT_WALL_B ? 24.0f : PX;       // the ossuary wall is finer work
+  bool niche = wall_mat == MAT_WALL_C;
+  bool bones = wall_mat == MAT_WALL_B || niche;
+  face_px = bones ? 24.0f : PX;                        // the ossuary wall is finer work
   if (cur_mat == wall_mat) {
     if (lo < 0.0f) {                                     // foundation dropping into the void
       foundation(f, lo, 0, 0.45f, h);
       lo = 0.0f;
     }
+    face_u0 = niche ? 8.0f : -1.0f;                      // the niche sits mid panel
     for (int i = 0; i < 2; i++) {
       float t0 = i, t1 = i + 1;
       if (tall) {
-        face_quad(f, t0, t1, BASE_H, TORCH_H, 0.95f, 1.0f, h);
+        // Skulls fade into shadow at the foot and head, so they do not fight the actors.
+        face_quad(f, t0, t1, BASE_H, TORCH_H, bones ? 0.60f : 0.95f, 1.0f, h);
         face_quad(f, t0, t1, TORCH_H, h, 1.0f, 0.38f, h);
       } else if (lo < h) {
-        face_quad(f, t0, t1, lo, h, lo < 0.01f ? 0.6f : 0.85f, 0.95f, h);
+        face_quad(f, t0, t1, lo, h, lo < 0.01f ? 0.6f : bones ? 0.60f : 0.85f, bones ? 0.80f : 0.95f, h);
       }
     }
+    face_u0 = -1.0f;
   }
   if (cur_mat == MAT_TRIM && tall) {
     for (int i = 0; i < 2; i++)                          // base course
@@ -731,6 +781,13 @@ static float post_h(int dx, int dz)
   return near ? POST_NEAR : 2.0f;
 }
 
+// About every third panel of a tall skull wall is plain ashlar round a niche.
+// The phase keeps clear of torches (1) and banners (0).
+static int panel_mat(int wall_mat, float h, int along)
+{
+  return wall_mat == MAT_WALL_B && h > 2.0f && along % 3 == 2 ? MAT_WALL_C : wall_mat;
+}
+
 static void wall_tile(int x, int z)
 {
   float h = wall_h(x, z);
@@ -738,8 +795,8 @@ static void wall_tile(int x, int z)
   float hx = wall_h(x + 1, z), hz = wall_h(x, z + 1);
   bool void_x = level_tile(lv, x + 1, z) == T_VOID, void_z = level_tile(lv, x, z + 1) == T_VOID;
   int wall_mat = theme_at(x, z)->wall;
-  if (hx < h) wall_side(&(Face){0, x1, z1}, void_x ? -FOUNDATION : hx, h, wall_mat, torch_face[z][x] & 1);
-  if (hz < h) wall_side(&(Face){1, x0, z1}, void_z ? -FOUNDATION : hz, h, wall_mat, torch_face[z][x] & 2);
+  if (hx < h) wall_side(&(Face){0, x1, z1}, void_x ? -FOUNDATION : hx, h, panel_mat(wall_mat, h, z), torch_face[z][x] & 1);
+  if (hz < h) wall_side(&(Face){1, x0, z1}, void_z ? -FOUNDATION : hz, h, panel_mat(wall_mat, h, x), torch_face[z][x] & 2);
   if (cur_mat != MAT_TRIM) return;
   cap(x0, z0, x1, z1, h, h > 2.0f ? 0.45f : 0.82f, hx < h, hz < h);
 
@@ -788,19 +845,20 @@ static void pillar_tile(int x, int z)
   float x0 = x * TILE_SIZE, z0 = z * TILE_SIZE, cx = x0 + 1.0f, cz = z0 + 1.0f;
   float top[8];
   switch (pillar_kind(x, z)) {
-    case PIL_COLUMN:
-      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);
-      for (int k = 0; k < 8; k++) top[k] = 2.75f;
-      drum(cx, cz, 0.46f, 0.35f, top, 1.0f, false, 0);
-      box(x0 + 0.38f, z0 + 0.38f, x0 + 1.62f, z0 + 1.62f, 2.75f, 3.05f, 0.9f, 0.6f);
+    // Nothing on the fighting floor stands higher than a fighter's waist: from
+    // this camera anything taller hides whoever is behind it.
+    case PIL_COLUMN:                                     // a column cut off clean
+      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.25f, 1.0f, 0.85f);
+      for (int k = 0; k < 8; k++) top[k] = 0.72f;
+      drum(cx, cz, 0.50f, 0.25f, top, 1.0f, true, 1.15f);
       break;
-    case PIL_BROKEN:
-      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.35f, 1.0f, 0.85f);
-      for (int k = 0; k < 8; k++) top[k] = 1.15f + 0.42f * fm_sinf(k * 0.785398f + (hash2(x, z) & 7));
-      drum(cx, cz, 0.46f, 0.35f, top, 1.0f, true, 0.9f);
+    case PIL_BROKEN:                                     // a jagged stump
+      box(x0 + 0.30f, z0 + 0.30f, x0 + 1.70f, z0 + 1.70f, 0, 0.25f, 1.0f, 0.85f);
+      for (int k = 0; k < 8; k++) top[k] = 0.58f + 0.22f * fm_sinf(k * 0.785398f + (hash2(x, z) & 7));
+      drum(cx, cz, 0.46f, 0.25f, top, 1.0f, true, 0.9f);
       break;
     case PIL_BRAZIER:
-      box(x0 + 0.45f, z0 + 0.45f, x0 + 1.55f, z0 + 1.55f, 0, 0.55f, 1.05f, 1.0f);
+      box(x0 + 0.45f, z0 + 0.45f, x0 + 1.55f, z0 + 1.55f, 0, 0.12f, 1.05f, 1.0f);
       break;
     case PIL_STATUE:
       box(x0 + 0.20f, z0 + 0.20f, x0 + 1.80f, z0 + 1.80f, 0, 0.22f, 1.0f, 0.9f);
@@ -847,11 +905,11 @@ static void place_torches(void)
       const Theme *th = theme_at(x, z);
       if (t == T_PILLAR && pillar_kind(x, z) == PIL_BRAZIER) {
         float reach = th == &themes[TH_CHANCEL] ? 10.5f : 9.0f;
-        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, th->torch, reach, false, true);
+        add_torch(v3((x + 0.5f) * TILE_SIZE, 0.95f, (z + 0.5f) * TILE_SIZE), 0, th->torch, reach, false, true);
         continue;
       }
       if (wall_brazier(x, z)) {
-        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.60f, (z + 0.5f) * TILE_SIZE), 0, BRAZIER_WARM, 9.0f, false, true);
+        add_torch(v3((x + 0.5f) * TILE_SIZE, 1.30f, (z + 0.5f) * TILE_SIZE), 0, BRAZIER_WARM, 9.0f, false, true);
         continue;
       }
       if (wall_h(x, z) < 2.0f) continue;
@@ -907,13 +965,13 @@ static void place_props(void)
 
       if (t == T_PILLAR) {
         switch (pillar_kind(x, z)) {
-          case PIL_BRAZIER: add_prop(MESH_BRAZIER, v3(cx, 0.55f, cz), spin, 1.0f); break;
+          case PIL_BRAZIER: add_prop(MESH_BRAZIER, v3(cx, -0.10f, cz), spin, 1.0f); break;
           case PIL_STATUE: add_prop(MESH_STATUE, v3(cx, 0.22f, cz), 0.785f, 1.0f); break;
           case PIL_SARCOPHAGUS: add_prop(MESH_SARCOPHAGUS, v3(cx, 0.14f, cz), (h & 1) ? 0.0f : 1.5708f, 0.84f); break;
           default: break;
         }
       } else if (t == T_WALL && wall_brazier(x, z)) {
-        add_prop(MESH_BRAZIER, v3(cx, WALL_LOW, cz), spin, 1.0f);
+        add_prop(MESH_BRAZIER, v3(cx, WALL_LOW - 0.30f, cz), spin, 1.0f);
       } else if (t == T_WALL) {
         float wh = wall_h(x, z);
         if (wh > 2.0f && th->banner >= 0) {
@@ -953,6 +1011,7 @@ void levelmesh_init(void)
   tex[MAT_TRIM] = sprite_load("rom:/trim.sprite");
   tex[MAT_WATER] = sprite_load("rom:/water.sprite");
   tex[MAT_SEAL] = sprite_load("rom:/seal.sprite");
+  tex[MAT_WALL_C] = sprite_load("rom:/wall_c.sprite");
 }
 
 static void build_tile(int x, int z)
@@ -982,6 +1041,27 @@ static void build_tile(int x, int z)
   }
 }
 
+// The materials a tile can emit, as a bit each. It may name more than the tile
+// draws (an empty block is thrown away) but never fewer: keep it with build_tile.
+static unsigned tile_mats(int x, int z)
+{
+  const Theme *th = theme_at(x, z);
+  float mx, mz, hx, hz;
+  switch (level_tile(lv, x, z)) {
+    case T_FLOOR:
+    case T_PILLAR: {
+      unsigned m = level_tile(lv, x, z) == T_PILLAR ? 1u << MAT_TRIM : 0u;
+      if (!medallion(x, z, &mx, &mz, &hx, &hz)) return m | 1u << th->floor;
+      m |= 1u << MAT_TRIM | 1u << (th->floor == MAT_FLOOR_B ? MAT_TRIM : MAT_FLOOR_B);
+      return th == &themes[TH_CHANCEL] ? m | 1u << MAT_SEAL : m;
+    }
+    case T_DOOR: return 1u << MAT_TRIM;
+    case T_WATER: return 1u << MAT_WATER | 1u << MAT_TRIM;
+    case T_WALL: return 1u << MAT_TRIM | 1u << th->wall | (th->wall == MAT_WALL_B ? 1u << MAT_WALL_C : 0u);
+    default: return 0u;
+  }
+}
+
 void levelmesh_build(const Level *L)
 {
   uint64_t started = get_ticks();
@@ -1007,14 +1087,15 @@ void levelmesh_build(const Level *L)
     for (int cx = 0; cx < CHUNKS_X; cx++) {
       cur_box = &chunk_box[cz][cx];
       for (int a = 0; a < 3; a++) { cur_box->lo[a] = INT16_MAX; cur_box->hi[a] = INT16_MIN; }
-      bool any = false;
+      unsigned mats = 0;
       for (int z = cz * CHUNK; z < (cz + 1) * CHUNK; z++)
         for (int x = cx * CHUNK; x < (cx + 1) * CHUNK; x++)
-          any |= level_tile(L, x, z) != T_VOID;
-      if (!any) continue;
+          mats |= tile_mats(x, z);
+      if (!mats) continue;
       float span = CHUNK * TILE_SIZE;
       near_torches(cx * span - 0.5f, cz * span - 0.5f, (cx + 1) * span + 0.5f, (cz + 1) * span + 0.5f);
       for (cur_mat = 0; cur_mat < MAT_COUNT; cur_mat++) {
+        if (!(mats & 1u << cur_mat)) continue;
         batch_tris = 0;
         rspq_block_begin();
         for (int z = cz * CHUNK; z < (cz + 1) * CHUNK; z++)
@@ -1058,9 +1139,14 @@ void levelmesh_draw(void)
       // against the camera's frustum.
       if (!levelmesh_visible(c, 9.0f) || chunk_box[cz][cx].lo[0] > chunk_box[cz][cx].hi[0]) continue;
       if (!gfx_box_visible(chunk_box[cz][cx].lo, chunk_box[cz][cx].hi)) continue;
-      seen[seen_n][0] = (uint8_t)cx;
-      seen[seen_n][1] = (uint8_t)cz;
-      seen_n++;
+      // Insertion sort by cx + cz, largest first: the eye sits at +x,+z.
+      int at = seen_n++;
+      for (; at > 0 && seen[at - 1][0] + seen[at - 1][1] < cx + cz; at--) {
+        seen[at][0] = seen[at - 1][0];
+        seen[at][1] = seen[at - 1][1];
+      }
+      seen[at][0] = (uint8_t)cx;
+      seen[at][1] = (uint8_t)cz;
     }
   }
   // Two rounds: the floor materials, then everything that stands on or below them.
@@ -1076,9 +1162,8 @@ void levelmesh_draw(void)
     }
     if (MAT_IS_FLOOR[m] != (k < MAT_COUNT)) continue;
     bool bound = false;
-    // The eye sits at +x,+z, so the last chunks collected are the nearest: draw
-    // those first and the depth test rejects what they hide.
-    for (int i = seen_n - 1; i >= 0; i--) {
+    // Nearest first, so the depth test rejects what they hide.
+    for (int i = 0; i < seen_n; i++) {
       int cx = seen[i][0], cz = seen[i][1];
       if (!chunk_block[cz][cx][m]) continue;
       if (!bound) {

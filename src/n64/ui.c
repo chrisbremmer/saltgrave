@@ -90,8 +90,9 @@ V3 ui_title_focus(const Level *L, float time)
   // Where the Ashwarden waits, look well to screen-right of him, so he stands
   // clear to the left of the name and the menu, and barely drift.
   V2 h = L->player_start;
+  // The offset puts him low on the left, under the name and beside the menu.
   if (level_room_at(L, h, 0.0f) == (int)(r - L->rooms))
-    return v3(h.x + 2.4f + fm_sinf(time * 0.21f) * 0.25f, 0.9f, h.z - 2.4f + fm_sinf(time * 0.21f) * 0.25f);
+    return v3(h.x + 0.7f + fm_sinf(time * 0.21f) * 0.2f, 0.9f, h.z - 3.3f + fm_sinf(time * 0.21f) * 0.2f);
   return v3(cx + fm_sinf(time * 0.21f) * rx, 0.9f, cz + fm_sinf(time * 0.42f) * rz);
 }
 
@@ -179,7 +180,7 @@ void ui_title_draw(float time, bool can_save)
   // Dip to black around each cut between rooms.
   float in_room = fmodf(time, TITLE_ROOM_SECONDS);
   float edge = fminf(in_room, TITLE_ROOM_SECONDS - in_room);
-  int veil = 70 + (int)(185 * clampf(1.0f - edge / 0.8f, 0.0f, 1.0f));
+  int veil = (int)(255 * clampf(1.0f - edge / 0.8f, 0.0f, 1.0f));
   title_veil(veil);
 
   // The lock-up: crest, name, rule, motto.
@@ -501,19 +502,36 @@ void ui_inventory_draw(const World *w)
 
 // ---- Death and victory ------------------------------------------------------------
 
+#define DEATH_HOLD 50          // frames the fall is watched before the panel comes
+#define DEATH_FADE 12
+
+// One centred line at opacity `a`, through the style slot after the named ones.
+static void fading_line(int font, int style, float a, float y, const char *text)
+{
+  if (a < 0.99f) {
+    color_t c = gfx_style_color(style);
+    c.a = (uint8_t)(255 * a);
+    rdpq_font_style((rdpq_font_t *)rdpq_text_get_font(font), ST_COUNT, &(rdpq_fontstyle_t){.color = c});
+    style = ST_COUNT;
+  }
+  gfx_text(font, style, AL_CENTER, CX, y, "%s", text);
+}
+
 void ui_death_draw(const World *w, int frames)
 {
-  char time[12];
-  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(20, 1, 3, mini(200, frames * 6)));
-  if (frames < 30) return;
-  hud_panel(36, 34, SCREEN_W - 36, 210, RGBA32(132, 38, 34, 255));
-  gfx_text(FONT_TITLE, ST_RED, AL_CENTER, CX, 44, "FALLEN");
-  gfx_rect(CX - 72, 82, CX + 72, 83, RGBA32(150, 30, 30, 255));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, CX, 88, "The tide keeps what it takes");
+  char time[12], line[40];
+  if (frames <= DEATH_HOLD) return;
+  float a = fminf(1.0f, (frames - DEATH_HOLD) / (float)DEATH_FADE);
+  gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA32(20, 1, 3, (int)(200 * a)));
+  hud_panel_faded(36, 34, SCREEN_W - 36, 210, RGBA32(132, 38, 34, 255), a);
+  fading_line(FONT_TITLE, ST_RED, a, 44, "FALLEN");
+  gfx_rect(CX - 72, 82, CX + 72, 83, RGBA32(150, 30, 30, (int)(255 * a)));
+  fading_line(FONT_SMALL, ST_WHITE, a, 88, "The tide keeps what it takes");
   clock_text(time, sizeof(time), w->tick);
-  gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 112, "Kills %lu   Time %s", (unsigned long)w->kills, time);
-  gfx_text(FONT_SMALL, ST_GOLD, AL_CENTER, CX, 138, "Your level and gear are kept");
-  if (frames > 60)
+  snprintf(line, sizeof(line), "Kills %lu   Time %s", (unsigned long)w->kills, time);
+  fading_line(FONT_BIG, ST_WHITE, a, 112, line);
+  fading_line(FONT_SMALL, ST_GOLD, a, 138, "Your level and gear are kept");
+  if (frames > DEATH_HOLD + DEATH_FADE)
     gfx_text(FONT_BIG, (frames / 16) & 1 ? ST_GOLD : ST_WHITE, AL_CENTER, CX, 184, "A  Rise again");
 }
 

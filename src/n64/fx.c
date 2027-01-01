@@ -9,7 +9,7 @@
 #include "fx.h"
 #include "scene.h"
 
-#define MAX_MESHFX 28
+#define MAX_MESHFX 40
 #define MAX_PARTICLES 128
 #define MAX_NUMBERS 20
 #define MAX_FXLIGHTS 2
@@ -41,7 +41,8 @@ typedef struct {
 
 typedef struct {
   V3 pos;
-  int16_t value, age;
+  int32_t value;         // merged hits add up here
+  int16_t age;
   uint8_t font, style;
   char sign;             // '+', '-' or 0
   int8_t dx;             // sideways drift in pixels over its life
@@ -65,6 +66,10 @@ static float trauma;               // 0..1, decays; shake grows with its square
 static V3 shake;
 static color_t flash_color;
 static float flash_alpha;
+static int flash_left;             // ticks the full-screen flash may still last
+static float hurt_alpha;           // the red frame round the screen when the hero is hit
+static struct { uint8_t state; int16_t t; } seen[MAX_ENEMIES];   // to act once on a state's tick
+static struct { uint8_t state; int16_t t; bool cleft; } hero_seen;
 static int heal_sum, heal_wait;    // small heals are pooled into one number
 static V2 heal_pos;
 #define BURN_POOLS 6
@@ -90,6 +95,10 @@ void fx_reset(void)
   trauma = 0;
   shake = v3(0, 0, 0);
   flash_alpha = 0;
+  flash_left = 0;
+  hurt_alpha = 0;
+  memset(seen, 0, sizeof(seen));
+  memset(&hero_seen, 0, sizeof(hero_seen));
   heal_sum = heal_wait = 0;
   boss_up = false;
   memset(burn_pool, 0, sizeof(burn_pool));
@@ -167,7 +176,7 @@ static void rise(V2 at, int n, color_t c, float radius, int life)
 static Number *number(V3 at, int value, int font, int style, char sign)
 {
   static const int8_t fan[6] = {0, -13, 12, -6, 17, -18};
-  numbers[next_number] = (Number){at, (int16_t)value, 0, (uint8_t)font, (uint8_t)style, sign,
+  numbers[next_number] = (Number){at, value, 0, (uint8_t)font, (uint8_t)style, sign,
                                   fan[next_number % 6], 0, 0};
   Number *n = &numbers[next_number];
   next_number = (next_number + 1) % MAX_NUMBERS;
@@ -190,7 +199,7 @@ static void hit_number(const World *w, const Event *e, V3 at)
     Number *n = &numbers[i];
     if (n->owner != owner || n->age >= NUMBER_LIFE || n->quiet > MERGE_TICKS) continue;
     n->pos = at;
-    n->value += (int16_t)e->value;
+    n->value += e->value;
     n->age = (int16_t)mini(n->age, 4);
     n->quiet = 0;
     if (e->a) { n->font = FONT_BIG; n->style = ST_GOLD; }
@@ -225,7 +234,12 @@ static void flash(color_t c, float alpha)
   if (alpha < flash_alpha) return;
   flash_color = c;
   flash_alpha = alpha;
+  flash_left = 99;
 }
+
+// Being hit reddens only the edges of the screen: a full-screen blend would
+// land on top of the heaviest effects.
+static void hurt_frame(float alpha) { hurt_alpha = fmaxf(hurt_alpha, alpha); }
 
 // ---- Events -------------------------------------------------------------------
 
@@ -251,6 +265,28 @@ static color_t enemy_color(int type)
 static float enemy_chest(int type)
 {
   return type == EN_BOSS ? 2.4f : type == EN_BRUTE ? 1.7f : 1.1f;
+}
+
+// A soft cloud of grit kicked off the floor, turned to the camera.
+static void puff(V3 at, float radius, int life, int alpha)
+{
+  V3 pos = v3(at.x + 0.15f, at.y + 0.22f, at.z + 0.15f);   // toward the camera, clear of the floor
+  mesh_fx(MESH_SPOT, PASS_ALPHA, pos, radius * 0.6f, radius, life, RGBA32(198, 178, 148, alpha))->facing = true;
+}
+
+// The arc an enemy's blow leaves in the air on the tick it lands, swept the
+// way its wind-up unwinds.
+static void foe_slash(const Event *e)
+{
+  bool boss = e->b == EN_BOSS, brute = e->b == EN_BRUTE;
+  float reach = boss ? 4.8f : brute ? 2.7f : 1.9f;
+  color_t c = boss ? RGBA32(90, 240, 215, 245) : brute ? RGBA32(205, 125, 60, 235) : RGBA32(225, 220, 200, 190);
+  MeshFx *m = mesh_fx(MESH_SLASH_FOE, PASS_ALPHA, v3(e->pos.x, boss ? 1.3f : brute ? 1.1f : 0.9f, e->pos.z),
+                      reach * 0.85f, reach, boss ? 7 : brute ? 6 : 5, c);
+  m->mirror = -1.0f;
+  m->spin = -0.08f;
+  m->tilt = boss ? -0.06f : -0.16f;
+  m->yaw = yaw_of(e->dir) - m->spin * 2.0f;
 }
 
 static void swing(const World *w, const Event *e)
@@ -285,8 +321,9 @@ void fx_event(const World *w, const Event *e)
       at.y = enemy_chest(e->b);
       V2 push = v2_scale(e->dir, e->a ? 5.0f : 3.5f);
       burst(at, e->a ? 12 : 6, e->a ? GOLD : SPARK, 3.0f, 3.5f, 14.0f, 10, e->a ? 3 : 2, push);
-      flare(at, e->a ? 0.6f : 0.35f, e->a ? 1.3f : 0.8f, e->a ? 5 : 4, RGBA32(255, 205, 120, e->b == EN_BOSS ? 110 : e->a ? 230 : 180),   // light on the Prior: he must stay teal
-            e->b == EN_BOSS ? 1.8f : 1.1f);
+      bool prior = e->b == EN_BOSS;                          // small and faint on him: he must stay teal
+      flare(at, prior ? 0.3f : e->a ? 0.6f : 0.35f, prior ? 0.8f : e->a ? 1.3f : 0.8f, e->a ? 5 : 4,
+            RGBA32(255, 205, 120, prior ? 80 : e->a ? 230 : 180), prior ? 1.8f : 1.1f);
       // The Prior's numbers start on his chest: from above his head they would
       // all be squashed against the underside of his health bar.
       at.y += e->b == EN_BOSS ? -0.3f : 0.8f;
@@ -319,12 +356,15 @@ void fx_event(const World *w, const Event *e)
       break;
 
     case EV_ENEMY_ATTACK:
-      if (e->a == ATK_SHOT || e->a == ATK_VOLLEY) {
+      if (e->a == ATK_MELEE) {
+        foe_slash(e);
+        if (e->b != EN_HUSK) add_trauma(e->b == EN_BOSS ? 0.35f : 0.2f);
+      } else if (e->a == ATK_SHOT || e->a == ATK_VOLLEY) {
         at.y = 1.2f;
         burst(at, e->a == ATK_VOLLEY ? 14 : 5, enemy_color(e->b), 2.5f, 2.0f, 6.0f, 9, 2, v2_scale(e->dir, 2.5f));
       } else if (e->a == ATK_SUMMON) {
         ring(e->pos, 0.6f, 3.6f, 14, with_alpha(VIOLET, 230));
-        glow(e->pos, 2.4f, 12, with_alpha(VIOLET, 160));
+        glow(e->pos, 1.8f, 12, with_alpha(VIOLET, 160));
         add_trauma(0.3f);
       }
       break;
@@ -340,7 +380,7 @@ void fx_event(const World *w, const Event *e)
       burst(at, 8, BLOOD, 3.0f, 3.5f, 13.0f, 12, 2, v2_scale(e->dir, 3.0f));
       number(v3(at.x, 2.2f, at.z), e->value, FONT_BIG, ST_RED, '-');
       add_trauma(0.3f + part * 1.2f);
-      flash(BLOOD, 60.0f + part * 260.0f);
+      hurt_frame(110.0f + part * 300.0f);
       break;
     }
 
@@ -348,13 +388,13 @@ void fx_event(const World *w, const Event *e)
       burst(at, 30, EMBER, 5.0f, 6.0f, 9.0f, 30, 3, v2(0, 0));
       ring(e->pos, 0.5f, 2.8f, 20, with_alpha(EMBER, 200));
       add_trauma(1.0f);
-      flash(BLOOD, 190.0f);
+      hurt_frame(230.0f);
       break;
 
     case EV_DODGE:
-      at.y = 0.15f;
+      at.y = 0.15f;                                  // the push-off; fx_tick adds two more along the roll
       burst(at, 7, DUST, 1.6f, 1.6f, 4.0f, 12, 2, v2_scale(e->dir, -2.0f));
-      glow(e->pos, 0.9f, 8, with_alpha(DUST, 110));
+      puff(at, 0.65f, 10, 225);
       break;
 
     case EV_SWEEP: {
@@ -364,8 +404,7 @@ void fx_event(const World *w, const Event *e)
       ring(e->pos, 0.6f, radius * 1.08f, 9, RGBA32(255, 225, 140, 255));
       mesh_fx(MESH_FIRE_RING, PASS_DECAL, v3(e->pos.x, 0.048f, e->pos.z), radius * 0.6f, radius, 14,
               RGBA32(255, 255, 255, 250))->delay = 1;
-      glow(e->pos, radius * 0.8f, 8, RGBA32(255, 190, 90, 200));
-      flare(v3(e->pos.x, 1.0f, e->pos.z), 0.8f, 2.2f, 4, RGBA32(255, 190, 90, 190), 1.1f);
+      flare(v3(e->pos.x, 1.0f, e->pos.z), 0.6f, 1.5f, 4, RGBA32(255, 190, 90, 190), 1.1f);
       for (int i = 0; i < 7; i++) {                       // uneven flames that gutter out
         int h = (i * 157 + 71) % 101, g = (i * 59 + 13) % 97;
         float size = 0.6f + 0.7f * h / 100.0f;
@@ -420,8 +459,12 @@ void fx_event(const World *w, const Event *e)
     case EV_SLAM: {
       float radius = e->value / 10.0f;
       ring(e->pos, radius * 0.5f, radius * 1.3f, 10, with_alpha(TEAL, 255));
-      glow(e->pos, radius * 1.1f, 9, RGBA32(80, 225, 200, 210));
+      glow(e->pos, radius * 0.7f, 9, RGBA32(80, 225, 200, 210));
       at.y = 0.2f;
+      for (int i = 0; i < 6; i++) {                       // grit thrown up all round the rim
+        float a = TAU * i / 6.0f + 0.4f;
+        puff(v3(at.x + fm_sinf(a) * radius * 0.85f, 0.15f, at.z + fm_cosf(a) * radius * 0.85f), 0.8f, 11, 210);
+      }
       burst(at, 16, DUST, radius * 2.2f, 7.0f, 16.0f, 20, 3, v2(0, 0));
       light(e->pos, RGBA32(60, 190, 170, 255), 8.0f, 7);
       add_trauma(clampf(0.75f - v2_dist(e->pos, p->pos) * 0.05f, 0.2f, 0.75f));
@@ -483,14 +526,15 @@ void fx_event(const World *w, const Event *e)
       break;
 
     case EV_BOSS_DIE:
-      for (int i = 0; i < 3; i++)
-        ring(e->pos, 0.8f, 4.2f + 1.1f * i, 20, with_alpha(i == 1 ? GOLD : TEAL, 210))->delay = (int16_t)(i * 6);
+      for (int i = 0; i < 2; i++)
+        ring(e->pos, 0.8f, 3.8f + 1.0f * i, 18, with_alpha(i == 1 ? GOLD : TEAL, 210))->delay = (int16_t)(i * 6);
       at.y = 2.2f;
       burst(at, 40, TEAL, 8.0f, 8.0f, 9.0f, 34, 3, v2(0, 0));
       burst(at, 20, GOLD, 5.0f, 9.0f, 9.0f, 34, 3, v2(0, 0));
       light(e->pos, RGBA32(200, 240, 230, 255), 14.0f, 24);
       add_trauma(1.0f);
       flash(RGBA32(230, 255, 250, 255), 200.0f);
+      flash_left = 4;                                     // three frames of white, then the collapse shows
       break;
 
     case EV_EXIT_OPEN:
@@ -510,8 +554,121 @@ void fx_event(const World *w, const Event *e)
 
 // ---- Simulation ---------------------------------------------------------------
 
+// Effects the rules send no event for, read off the hero's and the enemies'
+// states. Each fires once: a hit pause holds state and clock, so nothing repeats.
+static void watch_hero(const World *w)
+{
+  const Player *p = &w->player;
+  bool moved = p->state != hero_seen.state || p->state_t != hero_seen.t;
+  int was = hero_seen.state, was_t = hero_seen.t;
+  hero_seen.state = p->state;
+  hero_seen.t = p->state_t;
+  V2 d = p->facing;
+
+  // The finisher's contact: a ring and grit where the blade comes down, and a
+  // bright scar along its path.
+  bool cleft = p->state == PS_ATTACK && p->combo == 2 && p->hit_done;
+  if (cleft && !hero_seen.cleft) {
+    V2 hit = v2(p->pos.x + d.x * 1.3f, p->pos.z + d.z * 1.3f);
+    ring(hit, 0.3f, 2.0f, 8, RGBA32(255, 205, 130, 235));
+    MeshFx *line = mesh_fx(MESH_LINE, PASS_DECAL, v3(p->pos.x + d.x * 0.4f, 0.055f, p->pos.z + d.z * 0.4f),
+                           1.8f, 1.8f, 7, RGBA32(255, 240, 200, 255));
+    line->yaw = yaw_of(d);
+    line->mirror = 0.3f;                                  // narrow: this scales the width alone
+    burst(v3(hit.x, 0.15f, hit.z), 10, DUST, 3.5f, 3.0f, 11.0f, 13, 3, v2(0, 0));
+    add_trauma(0.15f);
+  }
+  hero_seen.cleft = cleft;
+
+  // The lance gathers in the throwing hand over the wind-up.
+  if (p->state == PS_LANCE && p->state_t <= 4) {
+    float k = p->state_t / 4.0f;
+    V3 hand = v3(p->pos.x + d.z * 0.45f - d.x * 0.35f, 1.9f, p->pos.z - d.x * 0.45f - d.z * 0.35f);
+    flare(hand, 0.3f + 0.5f * k, 0.3f + 0.5f * k, 2, RGBA32(255, 170, 60, 255), 0.8f);
+    flare(hand, 0.12f + 0.2f * k, 0.12f + 0.2f * k, 2, RGBA32(255, 235, 170, 255), 0.85f);
+    particle(hand, v3(frand(-1.0f, 1.0f), frand(0.2f, 1.5f), frand(-1.0f, 1.0f)), 0.0f, 6, 2, SPARK);
+  }
+  if (!moved) return;
+
+  // Dodge: grit in mid-roll and a fuller puff on landing (a swing may cut the
+  // roll short just before it).
+  bool mid = p->state == PS_DODGE && p->state_t == 3;
+  bool land = (p->state == PS_DODGE && p->state_t == 7) ||
+              (was == PS_DODGE && p->state != PS_DODGE && was_t == 6);
+  if (mid || land) {
+    V3 at = v3(p->pos.x, 0.15f, p->pos.z);
+    burst(at, land ? 7 : 4, DUST, land ? 2.4f : 1.2f, 1.6f, 5.0f, 12, 2, v2(0, 0));
+    puff(at, land ? 0.85f : 0.6f, 11, land ? 240 : 210);
+  }
+
+  // Death: the back strikes the floor.
+  if (p->state == PS_DEAD && p->state_t == 17) {
+    V3 at = v3(p->pos.x - d.x * 0.4f, 0.12f, p->pos.z - d.z * 0.4f);
+    burst(at, 18, DUST, 3.2f, 2.4f, 8.0f, 18, 3, v2(0, 0));
+    for (int i = -1; i <= 1; i += 2) {                    // out to both sides of him
+      puff(v3(at.x - d.z * 0.8f * i, 0.12f, at.z + d.x * 0.8f * i), 0.95f, 13, 230);
+      puff(v3(at.x + d.x * 0.7f * i, 0.12f, at.z + d.z * 0.7f * i), 0.75f, 13, 190);
+    }
+    add_trauma(0.25f);
+  }
+}
+
+static void watch_enemies(const World *w)
+{
+  for (int i = 0; i < MAX_ENEMIES; i++) {
+    const Enemy *e = &w->enemies[i];
+    bool moved = e->state != seen[i].state || e->state_t != seen[i].t;
+    int was = seen[i].state;
+    seen[i].state = e->state;
+    seen[i].t = e->state_t;
+    if (!moved || e->state == ES_NONE) continue;
+    V2 d = e->facing;
+
+    if (e->type == EN_BRUTE) {
+      // The rear (right) foot, where he paws the floor.
+      V3 foot = v3(e->pos.x - d.x * 0.7f - d.z * 0.4f, 0.12f, e->pos.z - d.z * 0.7f + d.x * 0.4f);
+      if (e->state == ES_WINDUP && e->attack == ATK_CHARGE && e->state_t % 6 == 0) {
+        burst(foot, 3, DUST, 1.4f, 2.4f, 9.0f, 12, 3, v2_scale(d, -2.5f));
+        puff(foot, 0.75f, 9, 220);
+      } else if (e->state == ES_CHARGE && e->state_t % 3 == 0) {
+        V3 heels = v3(e->pos.x - d.x * 0.7f, 0.15f, e->pos.z - d.z * 0.7f);
+        burst(heels, 3, DUST, 1.5f, 2.2f, 8.0f, 13, 3, v2_scale(d, -1.5f));
+        float side = e->state_t % 6 ? 0.6f : -0.6f;        // alternate feet, clear of his bulk
+        puff(v3(heels.x - d.z * side, 0.15f, heels.z + d.x * side), 0.9f, 11, 215);
+      } else if (was == ES_CHARGE && (e->state == ES_RECOVER || e->state == ES_STUNNED)) {
+        V3 front = v3(e->pos.x + d.x * 0.5f, 0.15f, e->pos.z + d.z * 0.5f);
+        burst(front, 12, DUST, 4.0f, 3.0f, 12.0f, 16, 3, v2(0, 0));
+        ring(e->pos, 0.5f, 2.0f, 10, RGBA32(190, 172, 145, 210));
+        add_trauma(0.25f);
+      }
+    } else if (e->type == EN_BOSS && e->state == ES_DYING) {
+      // Of his 60 dying ticks: on his knees at 0.40, on his face at 0.73.
+      if (e->state_t == 24) {
+        ring(e->pos, 0.8f, 2.6f, 13, RGBA32(176, 154, 124, 200));
+        for (int k = 0; k < 5; k++) {
+          float a = TAU * k / 5.0f;
+          puff(v3(e->pos.x + fm_sinf(a) * 1.4f, 0.15f, e->pos.z + fm_cosf(a) * 1.4f), 0.9f, 14, 220);
+        }
+        add_trauma(0.3f);
+      } else if (e->state_t == 44) {
+        V2 fell = v2(e->pos.x + d.x * 1.6f, e->pos.z + d.z * 1.6f);
+        burst(v3(fell.x, 0.15f, fell.z), 30, DUST, 5.5f, 3.5f, 10.0f, 20, 3, v2(0, 0));
+        ring(fell, 0.8f, 3.0f, 13, RGBA32(176, 154, 124, 210));
+        for (int k = 0; k < 5; k++) {
+          float a = TAU * k / 5.0f + 0.6f;
+          puff(v3(fell.x + fm_sinf(a) * 1.3f, 0.15f, fell.z + fm_cosf(a) * 1.3f), 1.1f, 15, 230);
+        }
+        add_trauma(0.85f);
+      }
+    }
+  }
+}
+
 void fx_tick(const World *w)
 {
+  watch_hero(w);
+  watch_enemies(w);
+
   for (int i = 0; i < MAX_MESHFX; i++) {
     MeshFx *m = &meshes[i];
     if (!m->active) continue;
@@ -524,6 +681,17 @@ void fx_tick(const World *w)
         m->pos.x = w->player.pos.x;
         m->pos.z = w->player.pos.z;
         if (w->player.combo == 2) add_trauma(0.12f);
+        // Where the arc crosses a body it stays faint, the Prior most of all,
+        // so that it never washes him pale.
+        V2 ahead = w->player.facing;
+        for (int k = 0; k < MAX_ENEMIES; k++) {
+          const Enemy *o = &w->enemies[k];
+          if (!enemy_alive(o)) continue;
+          float dx = o->pos.x - m->pos.x, dz = o->pos.z - m->pos.z;
+          float reach = m->s1 + enemy_radius(o);
+          if (dx * dx + dz * dz > reach * reach || dx * ahead.x + dz * ahead.z < 0.0f) continue;
+          m->color.a = (uint8_t)mini(m->color.a, o->type == EN_BOSS ? 120 : 200);
+        }
       }
       continue;
     }
@@ -574,6 +742,8 @@ void fx_tick(const World *w)
   shake = v3(sx * 0.70711f, sy, -sx * 0.70711f);
   trauma = fmaxf(0.0f, trauma * 0.86f - 0.012f);
   flash_alpha *= 0.62f;                  // brief: a full-screen blend is costly on the console
+  if (flash_left > 0 && --flash_left == 0) flash_alpha = 0;
+  hurt_alpha *= 0.66f;
 }
 
 V3 fx_shake(void) { return shake; }
@@ -611,6 +781,14 @@ void fx_draw_2d(void)
 {
   if (flash_alpha > 6.0f)
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, with_alpha(flash_color, (int)fminf(flash_alpha, 150.0f)));
+  if (hurt_alpha > 10.0f) {
+    color_t c = with_alpha(BLOOD, (int)fminf(hurt_alpha, 200.0f));
+    const float t = 7;
+    gfx_rect(0, 0, SCREEN_W, t, c);
+    gfx_rect(0, SCREEN_H - t, SCREEN_W, SCREEN_H, c);
+    gfx_rect(0, t, t, SCREEN_H - t, c);
+    gfx_rect(SCREEN_W - t, t, SCREEN_W, SCREEN_H - t, c);
+  }
 
   // One mode setup for every particle, then just a colour and a rectangle each.
   rdpq_set_mode_standard();
@@ -635,12 +813,11 @@ void fx_draw_2d(void)
     if (!gfx_project(n->pos, &sx, &sy)) continue;
     float t = (float)n->age / NUMBER_LIFE;
     float rise = 1.0f - (1.0f - t) * (1.0f - t);
-    sy -= 22.0f * rise + gfx_font_height(n->font);
+    // Full brightness to the end: it leaves by jumping upward, then is gone.
+    sy -= 22.0f * rise + gfx_font_height(n->font) + 3.0f * maxi(0, n->age - (NUMBER_LIFE - 4));
     sx += n->dx * rise;
-    if (boss_up && sy < 40 && sy > -24) sy = 40;          // under the boss's name and bar
     if (sx < 24 || sx > SCREEN_W - 24 || sy < 16 || sy > SCREEN_H - 40) continue;
-    int style = t > 0.8f ? ST_DIM : n->style;
-    if (n->sign) gfx_text(n->font, style, AL_CENTER, sx, sy, "%c%d", n->sign, n->value);
-    else gfx_text(n->font, style, AL_CENTER, sx, sy, "%d", n->value);
+    if (n->sign) gfx_text(n->font, n->style, AL_CENTER, sx, sy, "%c%d", n->sign, (int)n->value);
+    else gfx_text(n->font, n->style, AL_CENTER, sx, sy, "%d", (int)n->value);
   }
 }

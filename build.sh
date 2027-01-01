@@ -3,6 +3,7 @@
 # container, building the container image first if it does not exist yet.
 #
 #   ./build.sh              build saltgrave.z64
+#   ./build.sh BENCH=1      build saltgrave-bench.z64, the measuring ROM (see the Makefile)
 #   ./build.sh clean        remove build output
 #   ./build.sh <target...>  any other Makefile target (e.g. PROFILE=1 all)
 set -euo pipefail

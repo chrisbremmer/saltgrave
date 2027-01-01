@@ -24,12 +24,12 @@ Frame rates here are emulator numbers, not hardware performance.
 | --- | --- |
 | Control Stick / D-Pad | Move |
 | A | Attack (three-hit combo) |
-| B | Dodge roll |
+| B | Dodge (a low dash) |
 | Z | Cinder Sweep (35 Ember) |
 | R | Brand Lance (25 Ember) |
 | C-Down | Drink a flask |
 | Start | Inventory (A equips, C-Left twice discards, B or Start closes) |
-| L | Performance overlay |
+| L | Measurement page (5-second summary; again for single frames; again to close) |
 
 Not yet tried by a person holding a controller. Z and R for the abilities
 assume the right hand grip; this is the first thing to confirm in play.
@@ -39,7 +39,9 @@ assume the right hand grip; this is the first thing to confirm in play.
 | Check | Result |
 | --- | --- |
 | Host tests (`make -f tests/Makefile`) | 37,753 checks, 0 failed, with address and undefined-behaviour sanitizers |
-| Builds (`./build.sh`, `AUTOPLAY=1`, `SHOTS=1`) | Zero warnings with `-Werror` |
+| Builds (`./build.sh`, `AUTOPLAY=1`, `SHOTS=1`, `SHOTS=2`, `BENCH=1`) | Zero warnings with `-Werror` |
+| RDP validator over the fixed tour (`scripts/shots.sh --validate`) | No messages |
+| Benchmark ROM in ares, 4 MB | Plays the fixed run to its summary page; same outcome as the capture run |
 | Self-playing ROM in ares, 8 MB | Clears all five rooms and the boss, repeatedly |
 | Self-playing ROM in ares, 4 MB (`--4mb`) | Boots, loads the save, full run to victory at depth 1 |
 | Save and load | Victory, emulator restart, `LOAD ok` with the right level and next depth |
@@ -65,15 +67,16 @@ unknown until someone plays it.
 
 | Measure | Value |
 | --- | --- |
-| ROM size | 1,359,872 bytes (1.30 MB of the 16 MB target) |
-| Heap in use, peak | 1,694 KB in 4 MB mode (3,231 KB available) |
-| Frame rate | 30.0 fps in all 51 five-second samples of a 4 MB run (first run, depth 0). The previous build dipped to 27 in a depth 2 run, which this run did not reach, so the two are not like for like |
-| Where the frame goes (4 MB run, averages) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
-| 2D calls per frame | About 11 texts and 61 rectangles in play, up to 141 rectangles (inventory) |
-| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,400, 95% of frames below 5,250, highest 5,725, none over the 6,500 budget |
-| Level mesh | 6,880 triangles, built in about 0.5 to 0.6 s |
+| ROM size | 1,392,640 bytes (1.33 MB of the 16 MB target) |
+| Heap in use, peak | 1,654 KB in 4 MB mode (3,206 KB available) |
+| Frame rate | 30.0 fps in all 53 five-second samples of a 4 MB run (first run to victory, depth 0, then the start of depth 1). One frame in the run missed its 30 fps beat; deeper runs were not measured |
+| Where the frame goes (4 MB run, averages in play) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
+| 2D calls per frame | About 12 texts and 83 rectangles in play |
+| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,396, 95% of frames below 5,000, highest 5,699, none over the 6,500 budget. The 4 MB self-played run peaked at 5,837 |
+| Level mesh | 6,864 triangles, built in about 0.55 to 0.65 s |
 | Enemies alive at once | Up to 7 |
-| Worst single frame | About 0.6 s when a new run builds its level (it was 1.3 s) |
+| Worst single frame | About 0.6 s when a new run builds its level |
+| Benchmark ROM (no frame cap) | CPU work 9 to 12 ms a frame by place, worst 22 ms. ares reports no RDP load, so this says nothing about the graphics processor |
 
 The art bible's budget is 4,500 triangles typical and 6,500 peak. The fixed
 run now stays inside both; a deeper run with more enemies has not been counted.
@@ -84,24 +87,27 @@ time outside the render call fell from 18 to 28 ms to about 8 to 10 ms. ares
 charges little or nothing for pixel fill, so on a console the gain may be much
 smaller.
 
-The overlay (button L) and the `PERF` log also show the RDP's own clock and
-busy counters, so one run on a MiSTer can say which processor is the limit.
-ares reports only the clock; the busy counters read 0 there. Four build
-switches exist for A/B runs on hardware: `FLOOR_FAST` (0, 1, 2), `VI_DEDITHER`,
-`LEVEL_LIGHTS` and `HUD`; see the Makefile header.
+The measurement page (button L) and the `PERF` log show the RDP's busy counters
+as a load figure, so a run on a MiSTer can say which processor is the limit.
+ares leaves those counters at zero. `./build.sh BENCH=1` builds an uncapped,
+fixed-seed ROM for that purpose, with four A/B variants; the procedure and how
+to read it are in `docs/MISTER.md`.
 
 ## Known issues
 
-- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly" (about 70% in quiet rooms, half in combat), and it judged the pass before this one.
-- Animation and effects have been judged from eight-frame strips (`scripts/shots.sh --motion`), not yet by a person playing.
+- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly" (about 73% in quiet rooms, 57% in combat, animation about half), and it judged the pass before this one. Art pass 5 has been checked only by the integrator.
+- Animation and effects have been judged from sampled and every-tick strips (`scripts/shots.sh --motion`), not yet by a person playing. The drawn turn now eases over a few ticks; whether that feels laggy on a controller is untested.
 - A hitch of about 0.6 s when a run starts. Sound is fed during it, which has not been listened to.
 - The level is drawn with full anti-aliasing to avoid ragged floor joints; its cost on hardware is unknown. Floors skip the Z compare to win some of it back.
 - Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
 - Telegraph and loot markers over the pool float about 0.2 m above the lowered water.
 - Merged damage numbers pick the nearest enemy of the same kind, so in a tight crowd a hit can be added to a neighbour's number.
-- The HUD fade over fighters has no hysteresis and may flicker when a fighter stands on a group's edge.
-- The boss cleave warning is still a broad saturated arc.
 - The inventory stat block is tight: a three-digit Armor value would nearly touch its label.
+- The brute's charge lane is 1.9 m wide because that is what the rules hit; a narrower lane needs a rules change and a host test.
+- The brute's swipe has not been seen clearly in a strip: Cinder Sweep covers it in the captured one.
+- Husks wading in the pool are still hard to see; the skill icons can cover a fighter at the bottom right; a damage number on the hero can land on a pickup line.
+- The spitter's corpse is a flat shape.
+- The vitals plate at the top left never fades, so a fighter behind it is hidden.
 - The pool is a straight-edged rectangle, and the edge of the world still shows as flat dark wedges in places.
 - Walls on the camera side can still hide the hero in places; there is no cut-away.
 - No arrows for threats outside the view.
@@ -111,7 +117,7 @@ switches exist for A/B runs on hardware: `FLOOR_FAST` (0, 1, 2), `VI_DEDITHER`,
 
 ## Not verified
 
-- Anything on a MiSTer or an original console: boot, picture, frame rate, saves.
+- Anything on a MiSTer or an original console: boot, picture, frame rate, saves. The benchmark ROMs have only run in ares.
 - Play with a physical controller, and readability on a television.
 - The recorded 2D overlay, the new typefaces through the video filter, and audio during the level build, on real hardware.
 - Input latency now that the CPU can run a frame ahead of the graphics processor.

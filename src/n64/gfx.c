@@ -160,12 +160,16 @@ static surface_t *cur_fb;         // the framebuffer being drawn this frame
 // frame, so each reading is the RDP's work over one frame period.
 static GfxRdp rdp_count;
 
+#include <rspq_constants.h>        // RSPQ_PROFILE: 1 in a profiler build of libdragon
+
 static void sample_rdp(void)
 {
+#if !RSPQ_PROFILE                  // the SDK's profiler reads and resets the same counters
   rdp_count = (GfxRdp){*DP_CLOCK & 0xFFFFFF, *DP_BUSY & 0xFFFFFF,
                        *DP_PIPE_BUSY & 0xFFFFFF, *DP_TMEM_BUSY & 0xFFFFFF};
   *DP_STATUS = DP_WSTATUS_RESET_CLOCK_COUNTER | DP_WSTATUS_RESET_CMD_COUNTER |
                DP_WSTATUS_RESET_PIPE_COUNTER | DP_WSTATUS_RESET_TMEM_COUNTER;
+#endif
 }
 
 GfxRdp gfx_rdp_counters(void) { return rdp_count; }
@@ -324,9 +328,9 @@ void gfx_render_world(void (*draw_level)(void))
   // rim from behind and to the right, so their outlines lift off the dark floor.
   static const uint8_t ambient[4] = {92, 86, 104, 0xFF};
   static const uint8_t key[4] = {176, 150, 118, 0xFF};
-  static const uint8_t rim[4] = {80, 168, 236, 0xFF};
+  static const uint8_t rim[4] = {127, 184, 255, 0xFF};
   T3DVec3 key_dir = {{-0.10f, 0.80f, 0.60f}};
-  T3DVec3 rim_dir = {{0.45f, 0.22f, -0.86f}};
+  T3DVec3 rim_dir = {{0.62f, 0.34f, -0.71f}};   // wide enough to show from the camera
   t3d_vec3_norm(&key_dir);
   t3d_vec3_norm(&rim_dir);
 
@@ -449,33 +453,57 @@ void gfx_end(void)
 }
 
 #if SHOTS
-void gfx_end_capture(const char *name, int x0, int y0, int w, int h)
+#define LETTERBOX 0x3019           // dim magenta: plainly not part of the picture
+
+// One row of a window, from held pixels or from the frame.
+static void capture_row(uint16_t *out, const GfxShot *s, int w, int y)
+{
+  if (s->from) {
+    memcpy(out, s->from + y * w, w * 2);
+    return;
+  }
+  int sy = s->y0 + y;
+  const uint16_t *row = (const uint16_t *)((const uint8_t *)UncachedAddr(cur_fb->buffer) + sy * cur_fb->stride);
+  for (int x = 0; x < w; x++) {
+    int sx = s->x0 + x;
+    out[x] = sx >= 0 && sx < cur_fb->width && sy >= 0 && sy < cur_fb->height ? row[sx] : LETTERBOX;
+  }
+}
+
+void gfx_end_capture(const GfxShot *shots, int count)
 {
   static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   gfx_overlay_end();
   rdpq_detach_wait();                        // the RDP has finished drawing into cur_fb
-  const surface_t *fb = cur_fb;
-  if (w <= 0 || h <= 0) { x0 = y0 = 0; w = fb->width; h = fb->height; }   // the whole frame
-  debugf("SHOT begin %s %d %d\n", name, w, h);
-  char line[448];
-  for (int y = y0; y < y0 + h; y++) {
-    const uint8_t *row = (const uint8_t *)UncachedAddr(fb->buffer) + y * fb->stride + x0 * 2;
-    int bytes = w * 2;
-    for (int half = 0; half < 2; half++) {   // half a row per line keeps lines short
-      const uint8_t *p = row + half * (bytes / 2);
-      int n = bytes / 2, o = 0;
-      for (int i = 0; i < n; i += 3) {
-        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? p[i + 1] : 0) << 8 | (i + 2 < n ? p[i + 2] : 0);
-        line[o++] = B64[v >> 18];
-        line[o++] = B64[(v >> 12) & 63];
-        line[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '=';
-        line[o++] = i + 2 < n ? B64[v & 63] : '=';
-      }
-      line[o] = 0;
-      debugf("S:%s\n", line);
+  for (int k = 0; k < count; k++) {
+    GfxShot s = shots[k];
+    if (s.w <= 0 || s.h <= 0) { s.x0 = s.y0 = 0; s.w = cur_fb->width; s.h = cur_fb->height; }   // the whole frame
+    if (s.hold) {
+      for (int y = 0; y < s.h; y++) capture_row(s.hold + y * s.w, &s, s.w, y);
+      continue;
     }
+    debugf("SHOT begin %s %d %d\n", s.name, s.w, s.h);
+    char line[448];
+    uint16_t row[SCREEN_W];
+    for (int y = 0; y < s.h; y++) {
+      capture_row(row, &s, s.w, y);
+      int bytes = s.w * 2;
+      for (int half = 0; half < 2; half++) {   // half a row per line keeps lines short
+        const uint8_t *p = (const uint8_t *)row + half * (bytes / 2);
+        int n = bytes / 2, o = 0;
+        for (int i = 0; i < n; i += 3) {
+          uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? p[i + 1] : 0) << 8 | (i + 2 < n ? p[i + 2] : 0);
+          line[o++] = B64[v >> 18];
+          line[o++] = B64[(v >> 12) & 63];
+          line[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '=';
+          line[o++] = i + 2 < n ? B64[v & 63] : '=';
+        }
+        line[o] = 0;
+        debugf("S:%s\n", line);
+      }
+    }
+    debugf("SHOT end\n");
   }
-  debugf("SHOT end\n");
   display_show(cur_fb);
 }
 #endif
@@ -505,6 +533,11 @@ static int font_ascent(int font)
   return font == FONT_SMALL ? 10 : font == FONT_BIG ? 15 : 29;
 }
 
+// The mode the last rectangle left the RDP in, so that a run of rectangles of
+// one kind sets it once. Text and sprites leave another, and so does a new frame.
+enum { RECT_UNSET = 0, RECT_OPAQUE, RECT_BLENDED };
+static uint8_t rect_mode;
+
 void gfx_text(int font, int style, int align, float x, float y, const char *fmt, ...)
 {
   char buf[160];
@@ -515,6 +548,7 @@ void gfx_text(int font, int style, int align, float x, float y, const char *fmt,
   rdpq_textparms_t parms = {.style_id = (int16_t)style, .disable_aa_fix = true};
   float px = x;
   text_n++;
+  rect_mode = RECT_UNSET;
   rdpq_set_mode_standard();
   if (align == AL_CENTER) {
     parms.align = ALIGN_CENTER;
@@ -532,18 +566,23 @@ int gfx_text_box(int font, int style, float x, float y, int width, const char *t
 {
   rdpq_textparms_t parms = {.style_id = (int16_t)style, .width = (int16_t)width,
                             .wrap = WRAP_WORD, .disable_aa_fix = true};
+  rect_mode = RECT_UNSET;
   rdpq_textmetrics_t m = rdpq_text_print(&parms, font, x, y + font_ascent(font), text);
   return m.nlines;
 }
 
 void gfx_rect(float x0, float y0, float x1, float y1, color_t c)
 {
-  rect_n++;
-  rdpq_mode_begin();                       // one mode update on the RSP, not three
-  rdpq_set_mode_standard();
-  rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-  rdpq_mode_blender(c.a < 255 ? RDPQ_BLENDER_MULTIPLY : 0);
-  rdpq_mode_end();
+  if (rect_n++ == 0) rect_mode = RECT_UNSET;      // the first of this frame's overlay
+  uint8_t want = c.a < 255 ? RECT_BLENDED : RECT_OPAQUE;
+  if (want != rect_mode) {
+    rect_mode = want;
+    rdpq_mode_begin();                     // one mode update on the RSP, not three
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_mode_blender(want == RECT_BLENDED ? RDPQ_BLENDER_MULTIPLY : 0);
+    rdpq_mode_end();
+  }
   rdpq_set_prim_color(c);
   rdpq_fill_rectangle(x0, y0, x1, y1);
 }
@@ -558,6 +597,7 @@ void gfx_frame_rect(float x0, float y0, float x1, float y1, color_t c)
 
 void gfx_sprite(sprite_t *s, float x, float y, color_t tint)
 {
+  rect_mode = RECT_UNSET;
   rdpq_mode_begin();
   rdpq_set_mode_standard();
   rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
