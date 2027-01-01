@@ -1435,6 +1435,7 @@ int main(void)
   // Before gfx_init() so the validator sees every RDP command from the first.
   rdpq_init();
   rdpq_debug_start();
+  gfx_validate_watch();
 #endif
   gfx_init();
 #if !SHOTS && !BENCH

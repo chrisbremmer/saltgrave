@@ -111,6 +111,10 @@ void gfx_text(int font, int style, int align, float x, float y, const char *fmt,
   __attribute__((format(printf, 6, 7)));
 // Word-wrapped paragraph in a box `width` wide. Returns the number of lines.
 int gfx_text_box(int font, int style, float x, float y, int width, const char *text);
+#if VALIDATE
+// Marks, in the debug log, stretches of the 2D overlay the SDK's RDP validator reads twice.
+void gfx_validate_watch(void);
+#endif
 int gfx_font_height(int font);
 
 void gfx_rect(float x0, float y0, float x1, float y1, color_t c);   // blended

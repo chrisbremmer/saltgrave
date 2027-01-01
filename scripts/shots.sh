@@ -10,7 +10,9 @@
 #                                   instance of a move came and what is wrong with the one shown
 #   scripts/shots.sh --validate [label]
 #                                -> the stills run with the RDP validator on; prints each distinct
-#                                   validator message and how often it appeared
+#                                   validator message and how often it appeared. Messages from
+#                                   stretches the validator read twice are counted apart: they do
+#                                   not describe what was drawn (tools/validator_report.py)
 #   scripts/shots.sh --compare before after
 #                                -> shots/before-vs-after/compare-N.png
 #
@@ -47,7 +49,5 @@ kill "$PID" 2>/dev/null || true
 
 python3 "$ROOT/tools/shots.py" "$LOG" "$ROOT/shots/$LABEL"
 if [[ $VALIDATE == 1 ]]; then
-  echo "RDP validator messages (count, message):"
-  grep "RDPQ_VALIDATION" "$LOG" | sed -E 's/0x[0-9a-fA-F]+/ADDR/g; s/\[ADDR\] *//' | sort | uniq -c | sort -rn \
-    || echo "  none"
+  python3 "$ROOT/tools/validator_report.py" "$LOG" || true
 fi

@@ -238,12 +238,67 @@ bool gfx_project(V3 world, float *sx, float *sy)
 // block the CPU until the RSP has worked through the whole scene. Recorded
 // into a block instead, they cost one queue entry and the CPU goes on to the
 // next frame while the RSP draws this one.
+#if VALIDATE
+// The SDK's validator can read one stretch of RDP commands twice. When the RSP
+// is about to switch RDP buffers it raises an interrupt; the validator reads
+// the old buffer and notes that the next one will be new. If it is asked to
+// look again before the RSP has written the new pointers (most likely by the
+// RDP's end-of-frame interrupt, served in the same exception), it takes
+// the old buffer for "the same one sent twice" and judges it again from its
+// start, now against the modes it ended with. The RDP ran it once. A font's
+// block sets the palette mode and the glyphs follow in the overlay's buffer,
+// so re-read glyphs are judged against the next draw's mode and reported as
+// "CI without TLUT", or as a combiner fault.
+// The overlay block runs once a frame, so a stretch of it read twice back to
+// back can only be this. The hook marks those in the log and
+// tools/validator_report.py counts their messages apart from the rest.
+static const char OVL_BEGIN[] = "overlay begin", OVL_END[] = "overlay end";
+static struct {
+  uint64_t *run, *next, *again;    // start of this stretch, the address after its last command, end of a re-read
+  bool in_overlay, run_overlay;
+  int repeats;
+} vw;
+
+static void validate_watch(void *ctx, uint64_t *cmd, int size)
+{
+  (void)ctx;
+  if (vw.again && (cmd != vw.next || cmd >= vw.again)) {
+    debugf("VALIDATE reread end\n");
+    vw.again = NULL;
+  }
+  if (cmd != vw.next) {                      // the validator moved to another stretch
+    if (cmd == vw.run && vw.next > cmd) {    // straight back to the start of the one it just read
+      if (vw.run_overlay) {
+        vw.again = vw.next;
+        debugf("VALIDATE reread begin %p %p\n", cmd, vw.next);
+      } else if (++vw.repeats <= 40 || vw.repeats % 500 == 0) {
+        debugf("VALIDATE repeat outside the overlay %p %p (%d so far)\n", cmd, vw.next, vw.repeats);
+      }
+    } else {
+      vw.run = cmd;
+      vw.run_overlay = vw.in_overlay;
+    }
+  }
+  vw.next = cmd + size;
+  uint32_t w0 = (uint32_t)(cmd[0] >> 32), w1 = (uint32_t)cmd[0];
+  if (((w0 >> 24) & 0x3F) == 0x31 && ((w0 >> 16) & 0xFF) == 0x02) {        // a debug message
+    if ((w1 & 0x1FFFFFF) == (PhysicalAddr(OVL_BEGIN) & 0x1FFFFFF)) vw.in_overlay = true;
+    if ((w1 & 0x1FFFFFF) == (PhysicalAddr(OVL_END) & 0x1FFFFFF)) vw.in_overlay = false;
+  }
+}
+
+void gfx_validate_watch(void) { rdpq_debug_install_hook(validate_watch, NULL); }
+#endif
+
 static void overlay_begin(void)
 {
   // display_get() has just returned, so the frame that last ran this slot
   // (FB_COUNT frames ago) has left the queue and its block can be freed.
   if (overlay_block[frame_idx]) rspq_block_free(overlay_block[frame_idx]);
   rspq_block_begin();
+#if VALIDATE
+  rdpq_debug_log_msg(OVL_BEGIN);
+#endif
   overlay_open = true;
 }
 
@@ -251,6 +306,9 @@ void gfx_overlay_end(void)
 {
   if (!overlay_open) return;
   overlay_open = false;
+#if VALIDATE
+  rdpq_debug_log_msg(OVL_END);
+#endif
   overlay_block[frame_idx] = rspq_block_end();
   rspq_block_run(overlay_block[frame_idx]);
   stat_texts = text_n;

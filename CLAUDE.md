@@ -24,7 +24,7 @@ in the ares emulator.
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
 | `scripts/shots.sh --motion LABEL` | 23 strips of each move sampled every few ticks, plus 11 every-tick strips of the contact frames, into `shots/LABEL/`; `index.txt` flags strips that are not clean (about 6 minutes) |
-| `scripts/shots.sh --validate LABEL` | The fixed tour with the RDP validator on; counts its messages |
+| `scripts/shots.sh --validate LABEL` | The fixed tour with the RDP validator on; counts its messages, with those from stretches the validator read twice set apart |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
 | `python3 tools/preview.py OUT.png [RIG...]` | Software render of the character rigs (needs Pillow) |
@@ -97,6 +97,11 @@ continuously, and never more than three agents at once without asking the user.
 - The rules' clock (`w->tick`, `state_t`) stops on the death and victory
   screens while drawing goes on. Anything posed or timed from it freezes there:
   count such ages in `scene_tick`, and pose a copy of the enemy if it must move.
+- The SDK's RDP validator sometimes reads one buffer of commands twice and
+  then reports faults the RDP never saw, text as "CI without TLUT" above all
+  (a few times per tour at most, different each run). Read the count "about
+  what was drawn" from `scripts/shots.sh --validate`, not the raw log; the
+  evidence is in `docs/STATUS.md`.
 - `levelmesh.c` `tile_mats` must list every material `build_tile` emits for a
   tile type, or that material silently does not draw.
 - `shots/` frames are the raw framebuffer. The console's video filter

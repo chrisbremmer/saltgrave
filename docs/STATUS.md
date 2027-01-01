@@ -40,7 +40,7 @@ assume the right hand grip; this is the first thing to confirm in play.
 | --- | --- |
 | Host tests (`make -f tests/Makefile`) | 37,753 checks, 0 failed, with address and undefined-behaviour sanitizers |
 | Builds (`./build.sh`, `AUTOPLAY=1`, `SHOTS=1`, `SHOTS=2`, `BENCH=1`) | Zero warnings with `-Werror` |
-| RDP validator over the fixed tour (`scripts/shots.sh --validate`) | **Two messages in one frame** on the final code of art pass 6 ("tile 0 is CI, but TLUT mode was not activated", on two glyph rectangles at the top right near tick 3,000, around the inventory opening). The same tour on the merge before the integrator's last fixes gave none. Cause not found |
+| RDP validator over the fixed tour (`scripts/shots.sh --validate`) | No message about what was drawn, in three runs of the final code of art pass 6. An earlier run gave two ("tile 0 is CI, but TLUT mode was not activated" on two glyphs): that was the validator reading one stretch of the 2D overlay twice, not a drawing fault (see below). Such messages are now counted apart |
 | Benchmark ROM in ares, 4 MB | Plays the fixed run to its summary page; same outcome as the capture run |
 | Self-playing ROM in ares, 8 MB | Clears all five rooms and the boss, repeatedly |
 | Self-playing ROM in ares, 4 MB (`--4mb`) | Boots, loads the save, full run to victory at depth 2 (level 14 to 16, 135 kills) |
@@ -97,11 +97,43 @@ ares leaves those counters at zero. `./build.sh BENCH=1` builds an uncapped,
 fixed-seed ROM for that purpose, with four A/B variants; the procedure and how
 to read it are in `docs/MISTER.md`.
 
+## The RDP validator's false messages
+
+The SDK's validator can read one buffer of RDP commands twice. When the RSP is
+about to switch buffers it raises an interrupt and the validator reads the old
+buffer; if the validator is asked to look again before the RSP has written the
+new pointers, it takes the old buffer for the same one sent a second time and
+judges it again from its start, against the modes it ended with. The RDP ran
+it once. Text is the usual victim: the font's own block sets the palette mode,
+so re-read glyphs are judged against the next draw's mode.
+
+What this rests on:
+
+- The first report itself: the mode the validator blamed sat after the two
+  glyphs in the same buffer, which cannot happen in one reading in order.
+- The SDK source (`rdpq_debug.c`, `rsp_queue.inc`), where the gap is visible.
+- A probe in the validator build that marks every stretch of the overlay read
+  twice back to back. The overlay runs once a frame, so such a stretch can only
+  be the validator's doing. Three tours gave 3, 1 and 0 marks.
+- A stress build that forced a second look after every RSP interrupt: 378
+  re-reads and 101 messages, every one inside a marked re-read, none outside,
+  and all 51 frames byte-identical to the normal run.
+
+Limits: the stress run produced the two combiner wordings of the message, not
+the "CI without TLUT" wording of the first report; no run caught that exact
+wording inside a mark. Asking again from the main program alone produced no
+re-reads, so the second look most likely comes from the RDP's end-of-frame
+interrupt arriving together with the RSP's; that was not isolated. A buffer
+repeated outside the overlay is counted but not classified, so a message from
+one would still be reported as real. All of this is ares; whether the race
+happens on hardware is unknown, and it concerns the validator only.
+
+`scripts/shots.sh --validate` prints both counts (`tools/validator_report.py`).
+
 ## Known issues
 
 - The art does not yet meet `docs/ART_BIBLE.md`. Review 7 in `docs/REVIEWS.md` judged art pass 6 and says "partly": quiet rooms 75%, combat 65%, menus 81%, motion about 60%. It lists what the pass made worse: the hero's cape reads as a stiff board, the Prior's new waist fold reads as a hinged lid, the hero's hurt reel reads as a dive, and the faded HUD reads as mud. The integrator's last fixes (`pass19`, `motion7`) have not been seen by a critic.
 - Animation and effects have been judged from sampled and every-tick strips (`scripts/shots.sh --motion`), not yet by a person playing. The drawn turn now eases over a few ticks; whether that feels laggy on a controller is untested.
-- The RDP validator reports two text glyphs drawn without the palette mode in one frame of the fixed tour (see Tests). Unexplained: it may be a real one-frame fault in two characters of a pickup line, or the validator reading the 2D overlay block while it is recorded again. Nothing wrong was seen in the captured frames.
 - A hitch of about 0.6 s when a run starts. Sound is fed during it, which has not been listened to.
 - The level is drawn with full anti-aliasing to avoid ragged floor joints; its cost on hardware is unknown. Floors skip the Z compare to win some of it back.
 - Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
