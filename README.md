@@ -15,6 +15,8 @@ so hardware compatibility and performance there are unverified.
 
 ![The Drowned Prior](docs/screenshots/drowned-prior.png)
 
+![The seal in the Prior's Chancel](docs/screenshots/chancel-seal.png)
+
 ![Title screen](docs/screenshots/title.png)
 
 ## What is in the slice
