@@ -16,6 +16,9 @@ static float door_closed[MAX_DOORS];   // 0 = open, 1 = fully shut
 static float chest_open;
 static float walk_blend;
 static int dead_ticks;
+static int hero_was, hero_was_t;       // the hero's state and clock a tick ago
+static bool swing_chained;             // this swing came straight out of the last one
+static float hero_wade, foe_wade[MAX_ENEMIES];   // how far each figure stands below the paving
 static float time_s;
 
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
@@ -47,8 +50,9 @@ static void poses_clear(Pose *p, int n)
 }
 
 // Whole-figure motion beside the joints: lift, a shift along the facing, and a
-// pitch (+ forward) or roll about the feet or the body's middle.
-typedef struct { float y, fwd, pitch, roll; } Body;
+// pitch (+ forward) or roll about the feet or the body's middle, and a twist
+// about the body's own long axis (a corpse rolling onto its side).
+typedef struct { float y, fwd, pitch, roll, twist; } Body;
 
 // Key poses are built whole and then blended, so every move can start from and
 // return to whatever the figure was doing.
@@ -65,6 +69,7 @@ static void body_mix(Body *out, const Body *a, const Body *b, float k)
   out->fwd = lerpf(a->fwd, b->fwd, k);
   out->pitch = lerpf(a->pitch, b->pitch, k);
   out->roll = lerpf(a->roll, b->roll, k);
+  out->twist = lerpf(a->twist, b->twist, k);
 }
 
 static void rig_draw(const RigPart *rig, int n, const Xf *root, const Pose *pose, color_t tint)
@@ -93,12 +98,40 @@ static void shadow(V2 pos, float radius)
   decal(MESH_DISC_SOFT, pos, 0, radius, radius, RGBA32(0, 0, 0, 150));
 }
 
+// The brine pools lie sunk below the paving. A figure on one wades ankle deep,
+// and its shadow and floor marks ride on the surface.
+#define POOL_Y (-0.1875f)
+#define WADE_Y (-0.30f)
+
+static bool on_water(const World *w, V2 p)
+{
+  return level_tile(&w->level, level_tile_of(p.x), level_tile_of(p.z)) == T_WATER;
+}
+
+static void floor_mark(int mesh, V2 pos, float y, float yaw, float sx, float sz, color_t c)
+{
+  Xf m = xf_mul(xf_translate(pos.x, y + 0.04f, pos.z), xf_mul(xf_rot_y(yaw), xf_scale(sx, 1, sz)));
+  gfx_draw(PASS_DECAL, mesh, &m, c);
+}
+
 // Contact shadow under a character: tight and light enough that the floor still
 // reads through it. The boss gets a second, wider skirt so his edge is not hard.
-static void body_shadow(V2 pos, float radius, bool wide)
+static void body_shadow(V2 pos, float y, float radius, bool wide)
 {
-  if (wide) decal(MESH_DISC_SOFT, pos, 0, radius * 1.5f, radius * 1.5f, RGBA32(0, 0, 0, 90));
-  decal(MESH_DISC_SOFT, pos, 0, radius * 1.25f, radius * 1.25f, RGBA32(0, 0, 0, wide ? 150 : 200));
+  if (wide) floor_mark(MESH_DISC_SOFT, pos, y, 0, radius * 1.5f, radius * 1.5f, RGBA32(0, 0, 0, 90));
+  floor_mark(MESH_DISC_SOFT, pos, y, 0, radius * 1.25f, radius * 1.25f, RGBA32(0, 0, 0, wide ? 150 : 200));
+}
+
+// The shadow of a falling body: it follows the chest and stretches out with it.
+// On a standing figure it is the same disc as body_shadow().
+static void corpse_shadow(const Xf *root, V2 pos, float y, float radius)
+{
+  V3 chest = xf_point(root, v3(0, 0.75f, 0));
+  V2 d = v2(chest.x - pos.x, chest.z - pos.z);
+  float reach = sqrtf(d.x * d.x + d.z * d.z);
+  float yaw = reach > 0.05f ? yaw_of(d) : 0.0f;
+  floor_mark(MESH_DISC_SOFT, v2(chest.x, chest.z), y, yaw, radius * 1.25f, radius * 1.25f + reach * 0.6f,
+             RGBA32(0, 0, 0, 200));
 }
 
 // ---- The Ashwarden ------------------------------------------------------------
@@ -131,7 +164,7 @@ static void player_cut(Hero *wind, Hero *hit, Hero *thru, float dir)
 {
   Pose *ps = wind->ps;                        // coiled: blade drawn back, weight on the rear foot
   ps[PL_TORSO].ry = 1.05f * dir;
-  ps[PL_TORSO].rx = -0.05f;
+  ps[PL_TORSO].rx = -0.18f;
   ps[PL_TORSO].rz = 0.12f * dir;
   ps[PL_ARM_R].rx = -1.55f;
   ps[PL_ARM_R].ry = 0.85f * dir;
@@ -148,7 +181,7 @@ static void player_cut(Hero *wind, Hero *hit, Hero *thru, float dir)
 
   ps = hit->ps;                               // full extension into a lunge
   ps[PL_TORSO].ry = -0.90f * dir;
-  ps[PL_TORSO].rx = 0.42f;
+  ps[PL_TORSO].rx = 0.24f;
   ps[PL_TORSO].rz = -0.18f * dir;
   ps[PL_ARM_R].rx = -1.40f;
   ps[PL_ARM_R].ry = -0.45f * dir;
@@ -199,15 +232,15 @@ static void player_cleave(Hero *wind, Hero *hit, Hero *thru)
   ps[PL_ARM_R].rz = -0.25f;
   ps[PL_FOREARM_L].rx = ps[PL_FOREARM_R].rx = -0.15f;
   ps[PL_SWORD].rx = 2.45f;
-  ps[PL_TORSO].rx = 0.72f;
+  ps[PL_TORSO].rx = 0.36f;
   ps[PL_TORSO].ry = 0.0f;
-  ps[PL_HEAD].rx = -0.30f;                    // eyes stay on the target
-  ps[PL_CAPE].rx = 1.30f;
-  player_legs(ps, -1.00f, 0.65f, 1.15f, 0.55f);
+  ps[PL_HEAD].rx = -0.22f;                    // eyes stay on the target
+  ps[PL_CAPE].rx = 1.00f;
+  player_legs(ps, -0.90f, 0.65f, 0.90f, 0.45f);
   hit->b.fwd = 0.32f;
 
   *thru = *hit;
-  thru->ps[PL_TORSO].rx = 0.62f;
+  thru->ps[PL_TORSO].rx = 0.28f;
   thru->ps[PL_ARM_R].rx = -0.65f;
   thru->ps[PL_ARM_L].rx = -0.55f;
   thru->ps[PL_CAPE].rx = 0.80f;
@@ -272,7 +305,7 @@ static void draw_player(const World *w)
       if (p->state_t <= wu) {
         // Chained cuts coil straight out of the previous follow-through.
         Hero from = base;
-        if (p->combo == 1) {
+        if (p->combo == 1 && swing_chained) {
           Hero a = base, c = base;
           player_cut(&a, &c, &from, 1.0f);
         }
@@ -302,8 +335,8 @@ static void draw_player(const World *w)
       wind.ps[PL_ARM_L].rx = wind.ps[PL_ARM_R].rx = -0.9f;
       wind.ps[PL_FOREARM_L].rx = wind.ps[PL_FOREARM_R].rx = -1.3f;
       wind.ps[PL_CAPE].rx = 1.1f;
-      hit.ps[PL_TORSO].rx = 0.55f;            // the landing
-      hit.ps[PL_HEAD].rx = -0.25f;
+      hit.ps[PL_TORSO].rx = 0.36f;            // the landing
+      hit.ps[PL_HEAD].rx = -0.18f;
       player_legs(hit.ps, -1.05f, 0.45f, 1.45f, 0.95f);
       hit.ps[PL_ARM_L].rz = -0.9f;
       hit.ps[PL_ARM_R].rx = 0.5f;
@@ -317,7 +350,7 @@ static void draw_player(const World *w)
     case PS_SWEEP: {
       Pose *c = wind.ps;                      // wrung up low, blade behind
       c[PL_TORSO].ry = 1.15f;
-      c[PL_TORSO].rx = 0.42f;
+      c[PL_TORSO].rx = 0.24f;
       c[PL_ARM_R].rx = 0.35f;
       c[PL_ARM_R].rz = 0.95f;
       c[PL_FOREARM_R].rx = -0.20f;
@@ -367,7 +400,7 @@ static void draw_player(const World *w)
       c[PL_ARM_R].rz = 0.60f;
       c[PL_SWORD].rx = 2.0f;
       c[PL_TORSO].ry = 0.70f;
-      c[PL_TORSO].rx = 0.45f;
+      c[PL_TORSO].rx = 0.26f;
       c[PL_CAPE].rx = 1.05f;
       player_legs(c, -0.90f, 0.70f, 0.95f, 0.30f);
       hit.b.fwd = 0.28f;
@@ -392,16 +425,23 @@ static void draw_player(const World *w)
     case PS_DEAD: {
       float buckle = ease(dead_ticks / 7.0f);          // knees first, then over backwards
       fall = ease((dead_ticks - 5) / 13.0f);
-      player_legs(ps, -0.75f * buckle * (1.0f - fall), -0.35f * buckle * (1.0f - fall),
-                  1.35f * buckle * (1.0f - 0.8f * fall), 1.10f * buckle * (1.0f - 0.8f * fall));
-      ps[PL_TORSO].rx = 0.45f * buckle * (1.0f - fall) - 0.10f * fall;
-      ps[PL_ARM_L].rz = -1.0f * fall - 0.18f;
-      ps[PL_ARM_R].rz = 1.0f * fall + 0.18f;
-      ps[PL_ARM_L].rx = -0.6f * fall;
-      ps[PL_ARM_R].rx = lerpf(-0.40f, 0.10f, fall);     // the blade drops flat
+      // One knee stays drawn up all the way down; the arms stay near the body.
+      player_legs(ps, lerpf(-0.75f * buckle, -0.95f, fall), lerpf(-0.35f * buckle, -0.12f, fall),
+                  lerpf(1.35f * buckle, 1.60f, fall), lerpf(1.10f * buckle, 0.25f, fall));
+      ps[PL_TORSO].rx = 0.35f * buckle * (1.0f - fall) + 0.08f * fall;
+      ps[PL_TORSO].ry = 0.0f;
+      ps[PL_ARM_L].rz = -0.18f - 0.20f * fall;
+      ps[PL_ARM_R].rz = 0.18f - 0.10f * fall;
+      ps[PL_ARM_L].rx = -0.35f * fall;                  // one hand to the chest
+      ps[PL_FOREARM_L].rx = lerpf(-0.30f, -1.50f, fall);
+      ps[PL_ARM_R].rx = lerpf(-0.40f, 0.15f, fall);     // the blade drops flat
       ps[PL_FOREARM_R].rx = lerpf(-0.55f, -0.10f, fall);
-      ps[PL_SWORD].rx = lerpf(1.35f, 3.05f, fall);
-      ps[PL_HEAD].rx = 0.45f * buckle * (1.0f - fall) - 0.4f * fall;
+      ps[PL_SWORD].rx = lerpf(1.35f, 3.25f, fall);
+      ps[PL_HEAD].rx = 0.45f * buckle * (1.0f - fall) - 0.15f * fall;
+      ps[PL_HEAD].rz = 0.35f * fall;
+      ps[PL_CAPE].rx = 0.10f * (1.0f - fall);
+      h.b.fwd = 0.60f * fall;                           // the feet shoot out as he goes over
+      h.b.twist = -0.40f * fall;                        // and he lands on his side, sword uppermost
       break;
     }
     default:
@@ -422,10 +462,11 @@ static void draw_player(const World *w)
   float root_y = h.b.y;
   // Only part of a running stride's drop is taken up, or the run bounces.
   float plant = p->state == PS_FREE ? 1.0f - 0.65f * walk_blend : 1.0f;
-  if (h.b.roll == 0.0f) root_y -= player_sink(ps) * plant * (1.0f - fall);
+  // Planted before the roll starts and again once it has come all the way round.
+  if (h.b.roll <= 0.0f || h.b.roll >= 2.0f * PI - 0.01f) root_y -= player_sink(ps) * plant * (1.0f - fall);
 
   const float scale = 1.08f;
-  Xf root = xf_translate(p->pos.x, root_y, p->pos.z);
+  Xf root = xf_translate(p->pos.x, root_y + hero_wade, p->pos.z);
   root = xf_mul(root, xf_rot_y(yaw + spin));
   if (h.b.fwd != 0.0f) root = xf_mul(root, xf_translate(0, 0, h.b.fwd));
   if (h.b.roll != 0.0f && h.b.roll < 2.0f * PI - 0.01f) {
@@ -436,19 +477,22 @@ static void draw_player(const World *w)
     root = xf_mul(root, xf_scale(1.0f - 0.1f * curl, 1.0f - 0.2f * curl, 1.0f - 0.1f * curl));
   }
   if (fall > 0.0f) {
-    root = xf_mul(root, xf_translate(0, 0.18f * fall, 0));
+    root = xf_mul(root, xf_translate(0, 0.28f * fall, 0));
     root = xf_mul(root, xf_rot_x(-fall * PI * 0.5f));
+    root = xf_mul(root, xf_rot_y(h.b.twist));
   }
   root = xf_mul(root, xf_scale(scale, scale, scale));
 
   color_t tint = NO_TINT;
   // Kept light: a heavy tint flattens the figure and hides the roll and the flinch.
-  if (p->hurt_flash > 4) tint = RGBA32(255, 70, 50, 80);
+  if (p->hurt_flash > 5) tint = RGBA32(255, 70, 50, 70);           // three ticks
   else if (p->state == PS_DODGE) tint = RGBA32(255, 170, 80, 40);
   else if (p->heal_ticks > 0) tint = RGBA32(120, 255, 120, 70);
-  else if (p->state == PS_DEAD) tint = RGBA32(30, 20, 30, (int)(170 * fall));
+  else if (p->state == PS_DEAD) tint = RGBA32(30, 20, 30, (int)(75 * fall));
   rig_draw(RIG_PL, PL_PARTS, &root, ps, tint);
-  body_shadow(p->pos, 0.50f, false);
+  float ground = on_water(w, p->pos) ? POOL_Y : 0.0f;
+  if (fall > 0.0f) corpse_shadow(&root, p->pos, ground, 0.50f);
+  else body_shadow(p->pos, ground, 0.50f, false);
 }
 
 // ---- Enemies --------------------------------------------------------------------
@@ -465,22 +509,26 @@ V3 scene_enemy_head(const Enemy *e)
   return v3(e->pos.x, height[e->type] * enemy_scale(e), e->pos.z);
 }
 
+// No tint goes much past 30 percent: a figure keeps its own colours in every state.
 static color_t enemy_tint(const Enemy *e)
 {
   bool big = e->elite || e->type == EN_BOSS;
-  // Elites and the boss keep their cold colours: no warm tint ever reaches them.
+  // Elites and the boss keep their cold colours: no orange ever reaches them.
   if (e->type == EN_BOSS) {
-    if (e->hit_flash > 3) return RGBA32(170, 255, 230, 70);       // he is hit constantly: two faint frames
+    if (e->hit_flash > 3) return RGBA32(255, 240, 215, 66);       // he is hit constantly: two faint frames
   } else if (e->hit_flash > 2) {
-    return e->elite ? RGBA32(200, 245, 255, 90) : RGBA32(255, 238, 205, 130);  // two or three frames
+    return e->elite ? RGBA32(200, 245, 255, 70) : RGBA32(255, 238, 205, 77);  // two or three frames
   }
   if (e->state == ES_WINDUP) {                                   // the floor telegraph carries the warning
     float k = (float)e->state_t / (float)maxi(1, enemy_windup_ticks(e));
-    int a = (int)(24 + 66 * k * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
+    int a = (int)(18 + 58 * sat(k) * (0.6f + 0.4f * fm_sinf(time_s * 30.0f)));
+    // The Prior glows in his own teal: a pale tint bleached his robe for the whole wind-up.
+    if (e->type == EN_BOSS) return RGBA32(70, 255, 210, a / 2);
     return big ? RGBA32(110, 255, 215, a * 2 / 3) : RGBA32(255, 130, 40, a);
   }
-  if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 80);
-  if (e->burn_t > 0 && !big) return RGBA32(255, 130, 30, 48);    // big ones show the flame alone
+  if (e->state == ES_STUNNED) return RGBA32(120, 160, 255, 70);
+  // Big ones (and the brute, whose grey-green turns tan) show the flame alone.
+  if (e->burn_t > 0 && !big && e->type != EN_BRUTE) return RGBA32(255, 130, 30, 40);
   if (e->type == EN_BOSS && e->phase) return RGBA32(30, 255, 200, 35);
   return NO_TINT;
 }
@@ -556,10 +604,10 @@ static void husk_pose(const Enemy *e, Pose *ps, Body *b)
       float k = 1.0f - ease(span(t, 3.0f, 8.0f));
       ps[HUSK_BODY].rx = lerpf(ps[HUSK_BODY].rx, -0.55f, k);
       ps[HUSK_HEAD].rx = lerpf(ps[HUSK_HEAD].rx, -0.55f, k);
-      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.3f, k);
-      ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.2f, k);
-      ps[HUSK_ARM_L].rz = lerpf(-0.12f, -1.1f, k);
-      ps[HUSK_ARM_R].rz = lerpf(0.12f, 1.1f, k);
+      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.45f, k);
+      ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.55f, k);
+      ps[HUSK_ARM_L].rz = lerpf(-0.12f, -0.35f, k);
+      ps[HUSK_ARM_R].rz = lerpf(0.12f, 0.70f, k);
       ps[HUSK_LEG_R].rx = lerpf(ps[HUSK_LEG_R].rx, 0.6f, k);
       b->fwd -= 0.20f * k;
       break;
@@ -750,7 +798,7 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
   ps[PRIOR_ROBE].rx = e->state == ES_CHASE ? 0.14f : 0.06f;
   ps[PRIOR_TORSO].rz = -sway * 0.04f;
   ps[PRIOR_ARM_L].rz = -0.25f - sway * 0.08f;
-  ps[PRIOR_ARM_R].rz = 0.2f;
+  ps[PRIOR_ARM_R].rz = 0.45f;       // out to the side, so the arm bridges robe and crozier
   ps[PRIOR_ARM_R].rx = -0.7f;        // crozier held out front
   ps[PRIOR_FOREARM_R].rx = -0.6f;
   ps[PRIOR_FOREARM_L].rx = -0.45f + sway * 0.08f;
@@ -806,7 +854,7 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
           break;
         case ATK_VOLLEY: {                           // hugs the light to his chest, then turns
           ps[PRIOR_ARM_L].rz = lerpf(-0.25f, 0.55f, wk);
-          ps[PRIOR_ARM_R].rz = lerpf(0.2f, -0.45f, wk);
+          ps[PRIOR_ARM_R].rz = lerpf(0.45f, -0.45f, wk);
           ps[PRIOR_ARM_L].rx = -1.2f * wk;
           ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -1.2f, wk);
           ps[PRIOR_TORSO].rx = 0.45f * wk;
@@ -883,6 +931,7 @@ static void prior_pose(const Enemy *e, Pose *ps, Body *b)
   }
   float upright = -(ps[PRIOR_ARM_R].rx + ps[PRIOR_FOREARM_R].rx + ps[PRIOR_TORSO].rx);
   ps[PRIOR_STAFF].rx = lerpf(upright, 2.75f, staff_swing);
+  ps[PRIOR_STAFF].rz = -0.32f * (1.0f - staff_swing);              // upright in the held-out hand
 }
 
 // A hit snaps the figure back for as long as the flash lasts.
@@ -961,56 +1010,73 @@ static void death_pose(const Enemy *e, Pose *ps, Body *b, float k)
   b->y = 0.0f;
   b->fwd = -0.30f * ease_out(k * 3.0f);
   switch (e->type) {
-    case EN_HUSK: {                                    // knees go, over onto its back
-      float give = ease_out(k / 0.3f), over = ease(span(k, 0.15f, 0.70f));
-      ps[HUSK_LEG_L].rx = -0.8f * give * (1.0f - 0.7f * over);
-      ps[HUSK_LEG_R].rx = -0.3f * give;
-      ps[HUSK_SHIN_L].rx = 1.4f * give * (1.0f - 0.6f * over);
-      ps[HUSK_SHIN_R].rx = 0.9f * give * (1.0f - 0.6f * over);
-      ps[HUSK_BODY].rx = -0.4f * give;
-      ps[HUSK_HEAD].rx = -0.6f * give;
-      ps[HUSK_ARM_L].rx = lerpf(-0.6f, -2.6f, over);
-      ps[HUSK_ARM_R].rx = lerpf(-0.9f, -1.9f, over);
-      ps[HUSK_ARM_L].rz = -1.1f * give;
-      ps[HUSK_ARM_R].rz = 1.1f * give;
-      b->pitch = -1.50f * over;
-      b->y = -0.28f * give * (1.0f - over) + 0.16f * over;
+    case EN_HUSK: {                                    // knees go, over onto its back and side
+      float give = ease_out(k / 0.25f), over = ease(span(k, 0.10f, 0.55f));
+      ps[HUSK_LEG_L].rx = -0.95f * give;                  // one knee stays drawn up
+      ps[HUSK_SHIN_L].rx = 1.55f * give;
+      ps[HUSK_LEG_R].rx = lerpf(-0.45f * give, -0.08f, over);
+      ps[HUSK_SHIN_R].rx = lerpf(1.00f * give, 0.20f, over);
+      ps[HUSK_BODY].rx = lerpf(0.45f * give, 0.10f, over);   // folds, then sags flat
+      ps[HUSK_BODY].rz = 0.0f;
+      ps[HUSK_HEAD].rx = lerpf(0.50f * give, -0.20f, over);
+      ps[HUSK_HEAD].rz = 0.45f * over;
+      ps[HUSK_ARM_L].rx = lerpf(ps[HUSK_ARM_L].rx, 0.10f, give);    // one limp at its side,
+      ps[HUSK_ARM_R].rx = lerpf(ps[HUSK_ARM_R].rx, -0.15f, give);   // one flung out, then
+      ps[HUSK_ARM_L].rz = -0.35f * give;
+      ps[HUSK_ARM_R].rz = lerpf(0.60f * give, -0.40f, over);        // dropped across it
+      b->pitch = -1.52f * over;
+      b->twist = -0.60f * over;
+      b->fwd += 0.75f * over;
+      b->y = lerpf(-0.28f * give, 0.20f, over * over);
       break;
     }
     case EN_SPITTER: {                                 // flips over, legs curling
       float flip = ease(k / 0.55f), curl = ease(span(k, 0.35f, 0.85f));
       b->roll = 2.75f * flip;
-      b->y = 0.45f * fm_sinf(flip * PI) - 0.08f * flip;
+      b->y = 0.16f * fm_sinf(flip * PI) - 0.08f * flip;
       ps[SPIT_SAC].s = lerpf(1.3f, 0.35f, curl);
-      ps[SPIT_LEG_FL].rz = ps[SPIT_LEG_BL].rz = lerpf(-0.6f, 1.0f, curl);
-      ps[SPIT_LEG_FR].rz = ps[SPIT_LEG_BR].rz = lerpf(0.6f, -1.0f, curl);
+      ps[SPIT_LEG_FL].rz = lerpf(-0.6f, 1.1f, curl);     // no two legs curl alike
+      ps[SPIT_LEG_BL].rz = lerpf(-0.5f, 0.6f, curl);
+      ps[SPIT_LEG_FR].rz = lerpf(0.6f, -0.7f, curl);
+      ps[SPIT_LEG_BR].rz = lerpf(0.5f, -1.2f, curl);
       break;
     }
     case EN_BRUTE: {                                   // drops to its knees, then on its face
-      float knees = ease_out(k / 0.3f), over = ease(span(k, 0.35f, 0.80f));
-      ps[BRUTE_TORSO].rx = -0.35f * knees * (1.0f - over) + 0.25f * over;
+      float knees = ease_out(k / 0.25f), over = ease(span(k, 0.25f, 0.65f));
+      ps[BRUTE_TORSO].rx = -0.35f * knees * (1.0f - over) + 0.20f * over;
+      ps[BRUTE_TORSO].ry = 0.0f;
       ps[BRUTE_TORSO].rz = 0.2f * knees;
-      ps[BRUTE_HEAD].rx = 0.5f * over - 0.5f * knees * (1.0f - over);
-      ps[BRUTE_ARM_L].rx = lerpf(0.3f, -2.4f, over);
-      ps[BRUTE_ARM_R].rx = lerpf(0.3f, -2.0f, over);
-      ps[BRUTE_ARM_L].rz = -0.6f;
-      ps[BRUTE_ARM_R].rz = 0.6f;
-      ps[BRUTE_FOREARM_L].rx = ps[BRUTE_FOREARM_R].rx = -0.3f;
-      ps[BRUTE_LEG_L].rx = 1.0f * knees * (1.0f - over);
-      ps[BRUTE_LEG_R].rx = 0.7f * knees * (1.0f - 0.6f * over);
-      b->pitch = 1.35f * over;
-      b->y = -0.35f * knees * (1.0f - over) + 0.25f * over;
+      ps[BRUTE_HEAD].rx = 0.3f * over - 0.5f * knees * (1.0f - over);
+      ps[BRUTE_HEAD].ry = 0.5f * over;
+      ps[BRUTE_ARM_L].rx = lerpf(0.3f, 0.40f, over);        // one pinned along its side,
+      ps[BRUTE_ARM_R].rx = lerpf(0.3f, -3.0f, over);        // one thrown out ahead
+      ps[BRUTE_ARM_L].rz = lerpf(-0.6f, 0.25f, over);
+      ps[BRUTE_ARM_R].rz = lerpf(0.6f, 0.35f, over);
+      ps[BRUTE_FOREARM_L].rx = lerpf(-0.6f, -0.2f, over);
+      ps[BRUTE_FOREARM_R].rx = -0.3f * (1.0f - over);
+      ps[BRUTE_LEG_L].rx = lerpf(1.0f * knees, 0.55f, over);   // one leg stays cocked
+      ps[BRUTE_LEG_R].rx = 0.7f * knees * (1.0f - over);
+      b->pitch = 1.45f * over;
+      b->twist = -0.25f * over;
+      b->fwd += 0.30f * (1.0f - over) - 0.55f * over;
+      b->y = lerpf(-0.35f * knees, 0.48f, over * over);
       break;
     }
     default: {                                         // throws his arms up, then crumples
       float cry = ease_out(k / 0.2f), sag = ease(span(k, 0.25f, 0.85f));
       ps[PRIOR_TORSO].rx = -0.4f * cry * (1.0f - sag) + 0.95f * sag;
       ps[PRIOR_HEAD].rx = -0.7f * cry * (1.0f - sag) + 0.8f * sag;
-      ps[PRIOR_ARM_L].rx = -2.6f * cry * (1.0f - sag);
-      ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -2.2f, cry * (1.0f - sag));
-      ps[PRIOR_ARM_L].rz = -0.25f - 0.9f * cry * (1.0f - 0.7f * sag);
-      ps[PRIOR_ARM_R].rz = 0.2f + 0.8f * cry * (1.0f - 0.7f * sag);
-      ps[PRIOR_STAFF].rz = 1.3f * ease(span(k, 0.3f, 0.7f));   // the crozier topples
+      ps[PRIOR_ARM_L].rx = -2.6f * cry * (1.0f - sag) - 0.5f * sag;
+      ps[PRIOR_ARM_R].rx = lerpf(-0.7f, -1.9f, cry * (1.0f - sag));
+      ps[PRIOR_ARM_L].rz = -0.25f - 0.7f * cry * (1.0f - 0.7f * sag);
+      ps[PRIOR_ARM_R].rz = 0.45f + 0.20f * cry * (1.0f - sag);
+      // The crozier tips out of his hand and goes down with him.
+      float topple = ease(span(k, 0.25f, 0.65f));
+      float carried = ps[PRIOR_ARM_R].rx + ps[PRIOR_FOREARM_R].rx + ps[PRIOR_TORSO].rx;
+      ps[PRIOR_STAFF].rx = lerpf(-carried, 1.25f - carried, topple);
+      ps[PRIOR_STAFF].rz = lerpf(ps[PRIOR_STAFF].rz, 0.9f, topple);
+      b->pitch = 0.30f * sag;
+      b->twist = 0.35f * sag;
       ps[PRIOR_ORB].s = 1.0f - 0.8f * sag;
       ps[PRIOR_ROBE].rz = fm_sinf(time_s * 30.0f) * 0.06f;
       b->fwd = 0.0f;
@@ -1031,10 +1097,10 @@ static void telegraph(const World *w, const Enemy *e)
   float pulse = 0.75f + 0.25f * fm_sinf(time_s * 26.0f);
   bool last = total - e->state_t <= 4;                       // about to strike
   float yaw = yaw_of(e->aim);
-  color_t field = last ? RGBA32(255, 165, 80, 255) : RGBA32(255, 64, 26, (int)(170 + 60 * k));
-  color_t fill = RGBA32(255, 40, 14, (int)(90 + 120 * k * pulse));
+  color_t field = last ? RGBA32(255, 165, 80, 240) : RGBA32(255, 64, 26, (int)(150 + 70 * k));
+  color_t fill = RGBA32(255, 100, 45, (int)(60 + 60 * k * pulse));
   // Lanes cross the whole room and lie under other fighters: keep their fill light.
-  color_t lane_fill = RGBA32(255, 40, 14, (int)(50 + 70 * k * pulse));
+  color_t lane_fill = RGBA32(255, 40, 14, (int)(40 + 55 * k * pulse));
   switch (e->attack) {
     case ATK_MELEE: {
       // Reach and arc as tested by the rules (the husk also lunges a little).
@@ -1042,19 +1108,21 @@ static void telegraph(const World *w, const Enemy *e)
       float reach = e->type == EN_HUSK ? 1.9f * (e->elite ? 1.2f : 1.0f) + 0.3f + 0.33f + PLAYER_RADIUS
                   : e->type == EN_BRUTE ? 2.7f * (e->elite ? 1.2f : 1.0f) + PLAYER_RADIUS
                   : 4.8f + PLAYER_RADIUS;
+      int grow = e->type == EN_HUSK ? MESH_CONE_FILL : e->type == EN_BRUTE ? MESH_CONE_FILL_BRUTE
+                                                                           : MESH_CONE_FILL_CLEAVE;
       yaw = yaw_of(e->facing);
       decal(mesh, e->pos, yaw, reach, reach, field);
-      decal(mesh, e->pos, yaw, reach * k, reach * k, fill);
+      decal(grow, e->pos, yaw, reach * k, reach * k, fill);
       break;
     }
     case ATK_SHOT: {
       bool locked = e->state_t >= 11;
       const float length = 9.0f;
       if (locked) {
-        decal(MESH_STRIP, e->pos, yaw, 1.3f, length, RGBA32(255, 56, 22, 95));
-        decal(MESH_LINE, e->pos, yaw, 0.36f, length, RGBA32(255, 150, 90, 255));
+        decal(MESH_STRIP, e->pos, yaw, 1.3f, length, RGBA32(255, 56, 22, 64));
+        decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 180, 110, 255));
       } else {
-        decal(MESH_LINE, e->pos, yaw, 0.30f, length, RGBA32(255, 150, 50, (int)(120 + 80 * k)));
+        decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 160, 75, (int)(170 + 70 * k)));
       }
       decal(MESH_FILL, e->pos, yaw, locked ? 1.1f : 0.6f, length * k, lane_fill);
       break;
@@ -1063,10 +1131,10 @@ static void telegraph(const World *w, const Enemy *e)
       bool locked = e->state_t >= 13;
       float width = (enemy_radius(e) + PLAYER_RADIUS + 0.15f) * 2.0f * 1.08f;
       const float length = 10.2f;
-      color_t lane = locked ? RGBA32(255, 110, 50, 150) : RGBA32(255, 64, 26, (int)(95 + 45 * k));
+      color_t lane = locked ? RGBA32(255, 110, 50, 100) : RGBA32(255, 64, 26, (int)(63 + 30 * k));
       decal(MESH_STRIP, e->pos, yaw, width, length, lane);
-      decal(MESH_FILL, e->pos, yaw, width * 0.9f, length * k, lane_fill);
-      if (locked) decal(MESH_LINE, e->pos, yaw, 0.4f, length, RGBA32(255, 185, 110, 230));
+      decal(MESH_FILL, e->pos, yaw, width, length * k, lane_fill);
+      if (locked) decal(MESH_LINE, e->pos, yaw, 0.55f, length, RGBA32(255, 200, 130, 240));
       break;
     }
     case ATK_VOLLEY:
@@ -1075,14 +1143,14 @@ static void telegraph(const World *w, const Enemy *e)
       float r = summon ? 3.5f : 2.8f;
       color_t c = summon ? RGBA32(190, 90, 255, 255) : RGBA32(60, 240, 200, 255);
       decal(MESH_RING, e->pos, time_s * 2.0f, r, r, with_alpha(c, (int)(90 + 160 * k)));
-      decal(MESH_DISC, e->pos, -time_s, r * k, r * k, with_alpha(c, (int)(60 + 130 * k)));
+      decal(MESH_DISC_WAVE, e->pos, -time_s, r * k, r * k, with_alpha(c, (int)(60 + 100 * k)));
       if (summon) {                                          // where the thralls will rise
         for (int i = 0; i < 3; i++) {
           float a = 2.094f * i + 0.5f;
           V2 dir = v2(fm_cosf(a), fm_sinf(a));
           V2 at = v2(e->pos.x + dir.x * 3.5f, e->pos.z + dir.z * 3.5f);
           if (level_solid_at(&w->level, at)) at = v2(e->pos.x + dir.x * 1.8f, e->pos.z + dir.z * 1.8f);
-          decal(MESH_DISC_SOFT, at, 0, 0.5f + 0.6f * k, 0.5f + 0.6f * k, with_alpha(c, (int)(80 + 170 * k)));
+          decal(MESH_SPOT, at, 0, 0.5f + 0.6f * k, 0.5f + 0.6f * k, with_alpha(c, (int)(80 + 170 * k)));
         }
       }
       break;
@@ -1092,28 +1160,51 @@ static void telegraph(const World *w, const Enemy *e)
   }
 }
 
+// One tongue of flame standing on `at`, turned to the camera. `lean` tips it
+// toward screen left (negative: right).
+static void lick(V3 at, float wide, float high, float lean, bool mirror, color_t c)
+{
+  Xf m = xf_mul(xf_translate(at.x, at.y, at.z),
+                xf_mul(xf_rot_y(PI * 0.25f), xf_mul(xf_rot_z(lean), xf_scale(mirror ? -wide : wide, high, wide))));
+  gfx_draw(PASS_ALPHA, MESH_LICK, &m, c);
+}
+
 // Fire clinging to a burning enemy: see-through licks around the feet, more of
 // them on the big ones, so the body and its pose stay readable.
-static void burn_flames(const Enemy *e, float scale)
+static void burn_flames(const Enemy *e, float ground, float scale)
 {
   bool big = e->type == EN_BOSS || e->type == EN_BRUTE || e->elite;
   float r = enemy_radius(e) * (e->type == EN_BOSS ? 0.8f : 1.0f);
   int licks = big ? 3 : 1;
-  decal(MESH_DISC_SOFT, e->pos, 0, r * 1.7f, r * 1.7f, RGBA32(255, 110, 25, 100));
+  float fade = sat(e->burn_t / 20.0f);                       // gutters as the burn runs out
+  if (e->type == EN_BOSS) fade *= 0.6f;                      // his robe keeps its own colour
+  floor_mark(MESH_SPOT, e->pos, ground, 0, r * 1.7f, r * 1.7f, RGBA32(255, 110, 25, (int)(100 * fade)));
   for (int i = 0; i < licks; i++) {
+    static const float size[3] = {1.25f, 0.7f, 0.95f};
     float a = big ? time_s * 1.7f + i * 2.094f : 0.785f + fm_sinf(time_s * 3.0f) * 0.9f;
     float flick = 1.0f + 0.25f * fm_sinf(time_s * 23.0f + i * 2.4f);
-    Xf f = xf_mul(xf_translate(e->pos.x + fm_sinf(a) * r, 0.1f, e->pos.z + fm_cosf(a) * r),
-                  xf_scale(0.95f * scale, (big ? 1.35f : 1.15f) * flick * scale, 0.95f * scale));
-    gfx_draw(PASS_ALPHA, MESH_FLAME, &f, RGBA32(255, 255, 255, 85));
+    float v = (big ? size[i] : 0.95f + 0.3f * fm_sinf(time_s * 5.0f)) * scale;
+    float lean = -0.3f * (fm_sinf(a) - fm_cosf(a)) * 0.707f;   // outward, as seen on screen
+    lick(v3(e->pos.x + fm_sinf(a) * r, ground + 0.08f, e->pos.z + fm_cosf(a) * r), 0.6f * v, 0.72f * v * flick, lean, i & 1,
+         RGBA32(255, 255, 255, (int)(180 * fade)));
   }
 }
 
 static void draw_enemy(const World *w, const Enemy *e)
 {
   if (e->state == ES_NONE) return;
-  if (!levelmesh_visible(e->pos, 3.0f)) return;
   float scale = enemy_scale(e);
+  if (e->type == EN_BOSS && enemy_alive(e) && levelmesh_visible(e->pos, 3.0f))   // his corpse-light spills on the floor
+    gfx_light(v3(e->pos.x, 2.6f * scale, e->pos.z), e->phase ? RGBA32(60, 170, 150, 255) : RGBA32(36, 120, 105, 255), 7.5f);
+  // The figure is culled close to the view, counting its head, which shows above
+  // feet that are just off the bottom. Its warnings reach much further.
+  float up = scene_enemy_head(e).y * 0.7f;
+  if (!levelmesh_visible(e->pos, 1.0f) && !levelmesh_visible(v2(e->pos.x - up, e->pos.z - up), 1.0f)) {
+    if (levelmesh_visible(e->pos, 5.0f)) telegraph(w, e);          // about 11 m from the focus
+    return;
+  }
+  float wade = foe_wade[e - w->enemies];
+  float ground = on_water(w, e->pos) ? POOL_Y : 0.0f;
   float y = 0.0f, squash = 1.0f, born = 1.0f, dying = 0.0f;
   color_t tint = enemy_tint(e);
   int spawn_ticks = e->type == EN_BOSS ? 60 : 20;
@@ -1124,15 +1215,15 @@ static void draw_enemy(const World *w, const Enemy *e)
     float k = ease(born);
     static const float depth[EN_TYPE_COUNT] = {1.9f, 1.3f, 2.8f, 4.0f};
     y = -depth[e->type] * scale * (1.0f - k);
-    tint = RGBA32(20, 30, 30, (int)(200 * (1.0f - k)));
-    decal(MESH_RING, e->pos, time_s * 3.0f, enemy_radius(e) + 0.4f, enemy_radius(e) + 0.4f,
-          RGBA32(120, 255, 220, (int)(220 * (1.0f - k))));
+    tint = RGBA32(20, 30, 30, (int)(76 * (1.0f - k)));
+    floor_mark(MESH_RING_S, e->pos, ground, time_s * 3.0f, enemy_radius(e) + 0.4f, enemy_radius(e) + 0.4f,
+               RGBA32(120, 255, 220, (int)(220 * (1.0f - k))));
   } else if (e->state == ES_DYING) {
     dying = sat((float)e->state_t / dying_ticks);
-    float gone = span(dying, 0.70f, 1.0f);             // the body settles into the floor at the end
+    float gone = span(dying, 0.75f, 1.0f);             // the body settles into the floor at the end
     squash = 1.0f - 0.35f * gone;
-    y = -(e->type == EN_BOSS ? 0.0f : 0.35f) * gone * scale;
-    tint = RGBA32(10, 8, 12, (int)(40 + 215 * dying * dying));
+    y = -(e->type == EN_BOSS ? 0.0f : 0.40f) * gone * scale;
+    tint = RGBA32(10, 8, 12, (int)(80 * span(dying, 0.65f, 1.0f)));
     if (e->type == EN_BOSS) y = fm_sinf(time_s * 50.0f) * 0.06f - dying * dying * 1.9f * scale;
   }
 
@@ -1150,27 +1241,29 @@ static void draw_enemy(const World *w, const Enemy *e)
   else if (e->state == ES_DYING) death_pose(e, ps, &b, dying);
   else flinch_pose(e, ps, &b);
 
-  Xf root = xf_translate(e->pos.x, y + b.y * scale, e->pos.z);
+  Xf root = xf_translate(e->pos.x, y + wade + b.y * scale, e->pos.z);
   root = xf_mul(root, xf_rot_y(yaw_of(e->facing)));
+  if (squash != 1.0f) root = xf_mul(root, xf_scale(1, squash, 1));   // toward the floor, however it lies
   if (b.fwd != 0.0f) root = xf_mul(root, xf_translate(0, 0, b.fwd * scale));
   if (b.pitch != 0.0f) root = xf_mul(root, xf_rot_x(b.pitch));
+  if (b.twist != 0.0f) root = xf_mul(root, xf_rot_y(b.twist));
   if (b.roll != 0.0f) {                                // about the body's middle, not the floor
     root = xf_mul(root, xf_translate(0, 0.45f * scale, 0));
     root = xf_mul(root, xf_rot_z(b.roll));
     root = xf_mul(root, xf_translate(0, -0.45f * scale, 0));
   }
-  root = xf_mul(root, xf_scale(scale, scale * squash, scale));
+  root = xf_mul(root, xf_scale(scale, scale, scale));
   rig_draw(rig, parts, &root, ps, tint);
 
-  if (e->state != ES_SPAWN)
-    body_shadow(e->pos, enemy_radius(e) * (e->type == EN_BOSS ? 0.80f : 1.05f), e->type == EN_BOSS);
-  if (e->type == EN_BOSS && enemy_alive(e))            // his corpse-light spills on the floor
-    gfx_light(v3(e->pos.x, 2.6f * scale, e->pos.z), e->phase ? RGBA32(60, 170, 150, 255) : RGBA32(36, 120, 105, 255), 7.5f);
+  if (e->state == ES_DYING && (e->type == EN_HUSK || e->type == EN_BRUTE))
+    corpse_shadow(&root, e->pos, ground, enemy_radius(e) * 1.05f);
+  else if (e->state != ES_SPAWN)
+    body_shadow(e->pos, ground, enemy_radius(e) * (e->type == EN_BOSS ? 0.80f : 1.05f), e->type == EN_BOSS);
   if (e->elite && enemy_alive(e)) {
     float r = enemy_radius(e) + 0.45f + fm_sinf(time_s * 4.0f) * 0.06f;
-    decal(MESH_RING, e->pos, -time_s, r, r, RGBA32(190, 170, 255, 190));   // the elite mark
+    floor_mark(MESH_RING_S, e->pos, ground, -time_s, r, r, RGBA32(190, 170, 255, 190));   // the elite mark
   }
-  if (e->burn_t > 0 && enemy_alive(e)) burn_flames(e, scale);
+  if (e->burn_t > 0 && enemy_alive(e)) burn_flames(e, ground, scale);
   telegraph(w, e);
 }
 
@@ -1243,10 +1336,10 @@ static void draw_doors(const World *w)
     bool along_x = d->x1 > d->x0;
     float y = -(1.0f - ease(door_closed[i])) * 2.5f;
     // A gate on a room's +X or +Z side stands between the camera and that room:
-    // it is built to little over half height, near the short piers beside it, so the
+    // it is built to under two thirds height, near the short piers beside it, so the
     // whole grille still reads and the hero stays in view.
     V2 inner = level_tile_center(d->x0 - (along_x ? 0 : 1), d->z0 - (along_x ? 1 : 0));
-    float tall = level_room_at(L, inner, 0.0f) >= 0 ? 0.55f : 1.0f;
+    float tall = level_room_at(L, inner, 0.0f) >= 0 ? 0.62f : 1.0f;
     for (int z = d->z0; z <= d->z1; z++) {
       for (int x = d->x0; x <= d->x1; x++) {
         V2 c = level_tile_center(x, z);
@@ -1272,7 +1365,7 @@ static void draw_chest(const World *w)
   shadow(c, 0.95f);
   if (w->chest_state == CHEST_CLOSED) {
     float pulse = 0.6f + 0.4f * fm_sinf(time_s * 4.0f);
-    decal(MESH_RING, c, time_s, 1.3f, 1.3f, RGBA32(255, 200, 80, (int)(220 * pulse)));
+    decal(MESH_RING_S, c, time_s, 1.3f, 1.3f, RGBA32(255, 200, 80, (int)(220 * pulse)));
     Xf beam = xf_mul(xf_translate(c.x, 0.6f, c.z), xf_scale(0.5f, 4.0f, 0.5f));
     gfx_draw(PASS_ALPHA, MESH_BEAM, &beam, RGBA32(255, 200, 80, (int)(150 * pulse)));
   }
@@ -1287,12 +1380,14 @@ static void draw_exit(const World *w)
   decal(MESH_DISC_SOFT, c, 0, 2.3f, 2.3f, RGBA32(40, 220, 200, (int)(150 + 90 * charge)));
   decal(MESH_DISC, c, -time_s, 1.5f, 1.5f, RGBA32(60, 235, 215, (int)(100 + 120 * charge)));
   decal(MESH_RING, c, time_s * 1.5f, 1.5f, 1.5f, RGBA32(150, 255, 240, (int)(255 * pulse)));
-  decal(MESH_RING, c, -time_s * 2.5f, 1.5f * (1.0f - charge) + 0.1f, 1.5f * (1.0f - charge) + 0.1f,
+  decal(MESH_RING_S, c, -time_s * 2.5f, 1.5f * (1.0f - charge) + 0.1f, 1.5f * (1.0f - charge) + 0.1f,
         RGBA32(255, 255, 255, (int)(230 * charge)));
   Xf beam = xf_mul(xf_translate(c.x, 0, c.z), xf_mul(xf_rot_y(time_s), xf_scale(1.2f, 5.0f + 3.0f * charge, 1.2f)));
   gfx_draw(PASS_ALPHA, MESH_BEAM, &beam, RGBA32(80, 255, 230, (int)(90 + 100 * charge)));
   gfx_light(v3(c.x, 1.0f, c.z), RGBA32(30, 120, 105, 255), 7.0f);
 }
+
+static void halo_at(V3 at, float radius, color_t c);
 
 static void draw_drops(const World *w)
 {
@@ -1307,10 +1402,11 @@ static void draw_drops(const World *w)
     shadow(d->pos, d->kind == DROP_ITEM ? 0.55f : 0.3f);
     if (d->kind == DROP_ORB) {
       gfx_draw(PASS_GLOW, MESH_ORB, &m, NO_TINT);
-      decal(MESH_DISC_SOFT, d->pos, 0, 0.7f, 0.7f, RGBA32(255, 40, 50, 110));
+      halo_at(v3(d->pos.x, bob, d->pos.z), 0.42f * pop, RGBA32(255, 70, 60, 120));
+      decal(MESH_SPOT, d->pos, 0, 0.7f, 0.7f, RGBA32(255, 40, 50, 110));
     } else if (d->kind == DROP_FLASK) {
       gfx_draw(PASS_LIT, MESH_FLASK, &m, NO_TINT);
-      decal(MESH_RING, d->pos, spin, 0.5f, 0.5f, RGBA32(255, 90, 100, 160));
+      decal(MESH_RING_S, d->pos, spin, 0.5f, 0.5f, RGBA32(255, 90, 100, 160));
     } else {
       color_t rc = scene_rarity_color(d->item.rarity);
       int mesh = d->item.slot == SLOT_WEAPON ? MESH_ITEM_WEAPON
@@ -1324,7 +1420,7 @@ static void draw_drops(const World *w)
       face = xf_mul(face, xf_scale(pop, pop, pop));
       bool special = d->item.rarity >= RARITY_MAGIC;
       gfx_draw(PASS_LIT, mesh, &face, with_alpha(rc, special ? 100 : 0));
-      decal(MESH_RING, d->pos, -spin, 0.6f, 0.6f, with_alpha(rc, special ? 200 : 100));
+      decal(MESH_RING_S, d->pos, -spin, 0.6f, 0.6f, with_alpha(rc, special ? 200 : 100));
       if (special) {
         decal(MESH_DISC_SOFT, d->pos, 0, 0.8f, 0.8f, with_alpha(rc, 80));
         float h = d->item.rarity == RARITY_MAGIC ? 1.6f : d->item.rarity == RARITY_RARE ? 2.8f : 4.5f;
@@ -1341,37 +1437,50 @@ static void trail(V2 pos, float yaw, float width, float length, color_t c)
 {
   float back = length * 0.45f;
   V2 at = v2(pos.x - fm_sinf(yaw) * back, pos.z - fm_cosf(yaw) * back);
-  decal(MESH_DISC_SOFT, at, yaw, width, length, c);
+  decal(MESH_SPOT, at, yaw, width, length, c);
+}
+
+// A bolt's halo: a cheap soft disc facing the camera.
+static void halo_at(V3 at, float radius, color_t c)
+{
+  Xf m = xf_mul(xf_translate(at.x, at.y, at.z),
+                xf_mul(xf_rot_y(PI * 0.25f), xf_mul(xf_rot_x(0.733f), xf_scale(radius, 1, radius))));
+  gfx_draw(PASS_ALPHA, MESH_SPOT, &m, c);
 }
 
 static void draw_projectiles(const World *w)
 {
-  int lit = 0, halos = 0;
+  int lit = 0, halos = 0, trails = 0;
   for (int i = 0; i < MAX_PROJECTILES; i++) {
     const Projectile *p = &w->projs[i];
     if (!p->active || !levelmesh_visible(p->pos, 2.0f)) continue;
     float yaw = yaw_of(p->vel);
     Xf at = xf_mul(xf_translate(p->pos.x, 1.0f, p->pos.z), xf_rot_y(yaw));
-    bool halo = halos++ < 16;            // a volley can put 28 bolts in the air
+    bool floor_light = trails++ < 14;    // a volley can put 28 bolts in the air
     V3 core = v3(p->pos.x, 1.0f, p->pos.z);
     switch (p->kind) {
       case PK_SPIT:
         gfx_draw(PASS_GLOW, MESH_SPIT, &at, NO_TINT);
-        if (halo) glow(core, 0.55f, RGBA32(190, 255, 60, 140));
-        trail(p->pos, yaw, 0.55f, 1.1f, RGBA32(190, 255, 60, 170));
+        if (halos++ < 8) halo_at(core, 0.55f, RGBA32(190, 255, 60, 140));
+        if (floor_light) trail(p->pos, yaw, 0.4f, 0.8f, RGBA32(190, 255, 60, 170));
         break;
       case PK_BOSS: {
-        Xf m = xf_mul(xf_translate(p->pos.x, 1.0f, p->pos.z), xf_mul(xf_rot_y(time_s * 9.0f + i), xf_rot_x(time_s * 5.0f)));
-        gfx_draw(PASS_GLOW, MESH_BOLT, &m, NO_TINT);
-        if (halo) glow(core, 0.62f, RGBA32(60, 255, 220, 125));
-        trail(p->pos, yaw, 0.55f, 1.1f, RGBA32(50, 240, 210, 150));
+        // Face the camera, then turn the tail to lie along the flight as seen
+        // on screen (0.669 is the floor's foreshortening at this elevation).
+        float heading = atan2f(p->vel.x - p->vel.z, (p->vel.x + p->vel.z) * 0.669f);
+        float throb = 1.0f + 0.12f * fm_sinf(time_s * 19.0f + i * 2.4f);
+        Xf m = xf_mul(xf_translate(p->pos.x, 1.0f, p->pos.z),
+                      xf_mul(xf_rot_y(PI * 0.25f), xf_mul(xf_rot_x(0.733f),
+                             xf_mul(xf_rot_y(heading), xf_scale(throb, 1, throb)))));
+        gfx_draw(PASS_ALPHA, MESH_BOLT, &m, RGBA32(255, 255, 255, 255));
+        if (floor_light) trail(p->pos, yaw, 0.4f, 0.8f, RGBA32(50, 240, 210, 150));
         break;
       }
       case PK_LANCE: {
         Xf m = xf_mul(at, xf_scale(1.3f, 1.3f, 1.5f));
         gfx_draw(PASS_GLOW, MESH_LANCE, &m, NO_TINT);
-        if (halo) glow(core, 0.90f, RGBA32(255, 160, 50, 170));
-        trail(p->pos, yaw, 0.80f, 2.2f, RGBA32(255, 150, 40, 220));
+        if (halos++ < 8) halo_at(core, 0.90f, RGBA32(255, 160, 50, 170));
+        trail(p->pos, yaw, 0.55f, 1.6f, RGBA32(255, 150, 40, 220));
         if (lit++ < 1) gfx_light(core, RGBA32(150, 80, 30, 255), 6.0f);
         break;
       }
@@ -1379,7 +1488,7 @@ static void draw_projectiles(const World *w)
         Xf m = xf_mul(at, xf_scale(1.5f, 1.7f, 1.5f));
         m.t.y = 0.05f;
         gfx_draw(PASS_ALPHA, MESH_WAVE, &m, RGBA32(255, 255, 255, 230));
-        trail(p->pos, yaw, 1.7f, 2.2f, RGBA32(255, 120, 30, 200));
+        trail(p->pos, yaw, 1.4f, 1.8f, RGBA32(255, 120, 30, 200));
         if (lit++ < 1) gfx_light(core, RGBA32(160, 80, 30, 255), 7.0f);
         break;
       }
@@ -1397,16 +1506,16 @@ static void draw_hazards(const World *w)
       bool urgent = h->fuse - h->t <= 6;
       int flash = !urgent ? 180 : (h->t & 1) == 0 ? 255 : 140;
       float r = h->radius + 0.2f;                  // the rules catch the hero this far out
-      decal(MESH_DISC, h->pos, 0, r, r, RGBA32(255, 44, 20, 170));
-      decal(MESH_DISC, h->pos, 0, r * k, r * k, RGBA32(255, 56, 18, (int)(100 + 130 * k)));
+      decal(MESH_DISC, h->pos, 0, r * k, r * k, RGBA32(255, 56, 18, (int)(100 + 110 * k)));
       decal(MESH_RING, h->pos, time_s, r, r, RGBA32(255, 140, 70, flash));
     } else {
       float flick = 0.8f + 0.2f * fm_sinf(time_s * 19.0f + i * 2.1f);
       float fade = sat((h->fuse - h->t) / 12.0f);
       decal(MESH_DISC_SOFT, h->pos, 0, h->radius * 1.3f, h->radius * 1.3f,
             RGBA32(255, 110, 20, (int)(210 * flick * fade)));
-      Xf f = xf_mul(xf_translate(h->pos.x, 0.0f, h->pos.z), xf_scale(2.2f * fade, 2.2f * flick * fade, 2.2f * fade));
-      gfx_draw(PASS_ALPHA, MESH_FLAME, &f, RGBA32(255, 255, 255, (int)(190 * fade)));
+      float v = 0.7f + 0.15f * (i % 5);
+      lick(v3(h->pos.x, 0.0f, h->pos.z), 1.1f * v * fade, 1.2f * v * flick * fade, 0.2f * fm_sinf(time_s * 4.0f + i),
+           i & 1, RGBA32(255, 255, 255, (int)(210 * fade)));
     }
   }
 }
@@ -1420,6 +1529,11 @@ void scene_reset(const World *w)
   chest_open = w->chest_state == CHEST_OPEN ? 1.0f : 0.0f;
   walk_blend = 0.0f;
   dead_ticks = 0;
+  hero_was = PS_FREE;
+  hero_was_t = 0;
+  swing_chained = false;
+  hero_wade = 0.0f;
+  memset(foe_wade, 0, sizeof(foe_wade));
 }
 
 void scene_tick(const World *w)
@@ -1434,6 +1548,21 @@ void scene_tick(const World *w)
   bool walking = w->player.moving && w->player.state == PS_FREE;
   walk_blend += clampf((walking ? 1.0f : 0.0f) - walk_blend, -0.2f, 0.25f);
   dead_ticks = w->player.state == PS_DEAD ? dead_ticks + 1 : 0;
+  // A new swing (its clock starts over) is chained only if he was still in one.
+  const Player *p = &w->player;
+  if (p->state == PS_ATTACK && (hero_was != PS_ATTACK || p->state_t < hero_was_t))
+    swing_chained = hero_was == PS_ATTACK;
+  hero_was = p->state;
+  hero_was_t = p->state_t;
+  // Step down into a pool and out of it over a few ticks. A figure still rising
+  // out of the floor (or an empty slot) takes its depth at once.
+  hero_wade += clampf((on_water(w, p->pos) ? WADE_Y : 0.0f) - hero_wade, -0.08f, 0.08f);
+  for (int i = 0; i < MAX_ENEMIES; i++) {
+    const Enemy *e = &w->enemies[i];
+    float depth = on_water(w, e->pos) ? WADE_Y : 0.0f;
+    bool settle = e->state != ES_NONE && e->state != ES_SPAWN;
+    foe_wade[i] = settle ? foe_wade[i] + clampf(depth - foe_wade[i], -0.08f, 0.08f) : depth;
+  }
 }
 
 void scene_draw(const World *w, float time)

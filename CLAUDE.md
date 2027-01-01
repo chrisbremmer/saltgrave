@@ -72,6 +72,10 @@ continuously, and never more than three agents at once without asking the user.
 - Tiny3D's lighting mode carries over between passes. In additive mode every
   channel gets full light added, alpha included, so blended meshes lose their
   per-vertex transparency: set `T3D_LIGHTING_MODE_MUL` before any blended pass.
+- `rspq_block_begin_reuse` on the per-frame 2D overlay block crashes the RSP with
+  the pinned SDK ("Invalid overlay"). The block is freed and recorded again instead.
+- Floors drawn with `AA_NONE` or `AA_REDUCED` show ragged dark lines along their
+  joints. The level keeps `AA_STANDARD`; floors save cost by skipping the Z compare.
 - Fog together with anti-aliasing forces the slower two-cycle pipeline. The
   level is drawn without fog for that reason; only characters use it.
 - Call `t3d_matrix_push_pos(1)` once, then `t3d_matrix_set(mat, true)` per object.

@@ -3,6 +3,85 @@
 Findings from the three reviewer agents, newest review first. Each finding is
 marked with what was done about it.
 
+## Review 4 (2026-12-31, frame set `pass9`, art critic, hardware reviewer and a code reviewer)
+
+All three judged commit `016d680` (art pass 3). The Status column says what art
+pass 4 (frame sets `pass13` and `motion4`) did about each finding, as claimed by
+the writers and checked by the integrator in the captures. **No reviewer has
+judged pass 4 yet.**
+
+### Art critic
+
+Verdict: **partly** meets the art bible. By its eye, not by measurement: about
+70% of the way to a first-party late-era N64 game in quiet rooms, 50 to 55% in
+combat and 75% in menus. Menus and typography jumped. Combat is held back by
+broken-looking poses, flat or faceted effects, an evenly lit repetitive boss
+arena, and HUD and numbers over the actors.
+
+Against review 3's eight findings: title and intro fixed; telegraphs, water,
+HUD over characters, floor motif, flames and bolts, tints and numbers all
+partly; boss arena tone and black voids not fixed.
+
+| # | Finding | Status |
+| --- | --- | --- |
+| 1 | Death and action poses read as broken: dying husk is a rigid T-pose in mid-air (15, 50), hero folds into a ball (46), the Prior's crozier reads as a separate pole | Reworked in pass 4: deaths crumple with bent knees and close, uneven arms, fall onto a side and keep a contact shadow; hero torso pitch roughly halved in every strike; the Prior's crozier arm is pale and 1.5 times thicker. Several falls were judged only in an offline render, so this needs the next review |
+| 2 | Boss cleave warning is a faceted flat red slab, and the boss washes to a pale ghost (39) | Partly: warnings are an outline rim plus one growing fill, with nothing inside (cleave rim area about 11 m2 against 37 m2). The cleave is still a broad saturated red arc. The pale boss was a cream wind-up tint on his model; he now glows in his own teal, and hit flares are lighter on him |
+| 3 | Boss arena is one even teal-grey carpet; its centre inlay is blank (39 to 48, 10) | Fixed in the stills: dim slate floor fading to 0.55 beyond 4 m, amber inlay, a drowned-sun seal at the centre, teal pools only under braziers |
+| 4 | Floor motif repeats across whole rooms as wallpaper (05, 06, 09, 25 to 28) | Mostly fixed: the diamond tile is one quarter in four with per-tile value jitter, and only a ring in the reliquary and chancel. The ring is still prominent in the small reliquary |
+| 5 | Fire ring and boss bolts are stamped identical icons (42, 46) | Reworked: the Sweep is one racing ring and a fire band with seven uneven, leaning, flickering flames; bolts are round white-to-teal cores with a short tail. Needs the next review |
+| 6 | Aim lines and lanes are inconsistent and hard-ended (31, 32, 36) | Reworked: lanes taper to nothing at both ends, the aim line is 0.55 m wide with a bright core, and fills share the rails' cross-section |
+| 7 | Bottom HUD sits on top of actors (22, 36, 37, 42, 44) | Reworked: 18 px skill boxes, 70 px bars, no level row, and a group fades to 60% while a fighter is under it |
+| 8 | Small face is too small and too dim for a television; pickup lines fade to mush (29) | Reworked: small face redrawn with 9 px capitals and 2 px stems; must-read greys are now white or gold; pickup lines stay opaque until the last quarter second. Television legibility unverified |
+| 9 | Water is still a dead-straight rectangle of gloss with identical streaks (08, 31, 34) | Partly: pale kerb and darker face on the far sides, patchy foam from 0.08 to 0.45 m, uneven streaks. The pool is still a straight-edged rectangle |
+| 10 | Number piles and tints smother the fight; black notches beside rooms read as missing geometry | Partly: hits on one target within 14 ticks merge into one number, numbers stay below the boss bar, whole-model tints capped near 30%. The void is dark blue-umber and outer walls fade into it; the wedges are still flat shapes |
+
+Regressions it found: husk death reads worse than before (in finding 1); the
+lowered camera-side gate reads as a pale rail, not a gate (25); the cleave
+warning is heavier than before (in 2); the charge lane adds a room-wide red
+wash (in 6); the compact boss bar lost the sense of a boss arriving; husks
+separate less on the new blue inlay (13, 17).
+
+To keep: warm torchlight against cool shadow in the quiet rooms; distinct room
+identities; the hero's cape, pauldrons and sword; enemy colour separation; the
+serif display faces, framed banners, end screens and story page; the title
+wordmark and crest; the compact boss bar; the soft-sided lane with a bright
+core (27, 34) as the standard for warnings; the bordered inlay; the inventory
+layout; the foam edge and dark centre of the water.
+
+### Hardware reviewer
+
+Verdict: 30 fps on a console is still **uncertain**, neither clearly more nor
+less likely than before. The CPU side is better (the 2D overlay no longer
+waits on the RSP). The worst-case RDP side is worse: the level reads the
+framebuffer again, there are more blended floor layers, and triangle peaks
+reach about 7,000. A locked 30 in boss and large fights still looks unlikely.
+It checked the overlay block's lifetime, late reads by the RSP, mode tracking
+inside the block and the pose maths, and found all four sound.
+
+| # | Change it ranked | Status |
+| --- | --- | --- |
+| 1 | Draw the two floor materials with no Z compare and no anti-aliasing | Partly: floors skip the Z compare (on by default, `FLOOR_FAST=1`). Dropping anti-aliasing brought the ragged joint lines back, so it is kept only as `FLOOR_FAST=2` for an A/B on hardware |
+| 2 | Stop drawing each telegraph's area two or three times: outline plus one fill | Done: outline plus one fill. Slam 296 to 152 triangles, volley 196 to 108, summon 244 to 132, melee warnings 70 to 90 down to 50 to 78 |
+| 3 | Halve the level build with a per-chunk torch list in the light bake | Done: 1,227 to 1,274 ms down to 486 to 566 ms in the emulator, from a per-chunk torch list and a small light cache. Level vertex data is bit-identical |
+| 4 | RDP counters and A/B switches, so one MiSTer run can say which processor is the limit | Done in code: RDP clock and busy counters in the overlay and `PERF` line, and build switches `FLOOR_FAST`, `VI_DEDITHER`, `LEVEL_LIGHTS`, `HUD`. ares reports only the clock; the other counters read 0 there |
+| 5 | Cull enemy rigs tightly but telegraphs loosely (off-screen lanes are dropped today) | Done: rigs culled 1 m outside the view (feet and head tested), telegraphs drawn out to about 11 m |
+| 6 | Cheaper projectiles in the double volley (up to 28 bolts at 48 triangles) | Done: a 28-bolt volley goes from 1,152 to 616 triangles with about 40% of the blended area (estimate) |
+| 7 | Tighter level chunk culling | Done: a real box per chunk against the view frustum. Over the fixed run, mean triangles 3,891 to 3,614, frames over 6,500 from 47 to 22. It also fixed walls missing at the top screen edge |
+| 8 | Cap level point lights at two, as a switch | Done as a switch (`LEVEL_LIGHTS=2`), off by default. Compiled, not run |
+| 9 | Remove the remaining full-screen blends from heavy frames | Partly: no full-screen flash for the Sweep, level-ups or legendary drops. The inventory still shades a fully rendered world |
+| 10 | Reuse the overlay block instead of freeing and reallocating it every frame | Not done: `rspq_block_begin_reuse` crashed the RSP with the pinned SDK and was reverted |
+
+### Code reviewer (merge correctness)
+
+It read the whole diff of art pass 3 and found no crash, use after free, block
+misuse, out-of-range pose or mesh index, or rules change. Three visual defects:
+
+| # | Defect | Status |
+| --- | --- | --- |
+| 1 | The hero hovers about 0.22 m above his shadow for the last two ticks of every dodge | Fixed |
+| 2 | Actors stand on top of the lowered pool instead of wading | Fixed: figures ease down to wade and their shadows, rings and burn flames sit on the water surface. Telegraph and loot decals still float 0.2 m above it |
+| 3 | The chained backhand pose pops when started from idle inside the combo window | Fixed in code; the fixed run does not exercise it |
+
 ## Review 3 (2026-12-31, frame set `pass6`, art critic and hardware reviewer)
 
 Both reviewers judged commit `81389c4` (frame set `pass6`) while five writers

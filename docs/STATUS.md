@@ -65,17 +65,18 @@ unknown until someone plays it.
 
 | Measure | Value |
 | --- | --- |
-| ROM size | 1,343,488 bytes (1.28 MB of the 16 MB target) |
-| Heap in use, peak | 1,643 KB in 4 MB mode (3,268 KB available) |
-| Frame rate | 30 fps in most samples; 3 of 46 five-second samples below 29.5 (27.4 and 28.1 in the biggest fights, and the sample holding the level build) |
-| Where the frame goes (4 MB run, averages) | Rules about 1 ms; building the scene 4 ms; HUD 4 ms; render call 5 ms; sound 1 ms; waiting on the graphics processor and display 18 ms |
-| 2D calls per frame | About 10 texts and 44 rectangles in play, up to 101 rectangles |
-| Triangles per frame | Up to 7,023 at depth 2 with 7 enemies |
+| ROM size | 1,359,872 bytes (1.30 MB of the 16 MB target) |
+| Heap in use, peak | 1,694 KB in 4 MB mode (3,231 KB available) |
+| Frame rate | 30.0 fps in all 51 five-second samples of a 4 MB run (first run, depth 0). The previous build dipped to 27 in a depth 2 run, which this run did not reach, so the two are not like for like |
+| Where the frame goes (4 MB run, averages) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
+| 2D calls per frame | About 11 texts and 61 rectangles in play, up to 141 rectangles (inventory) |
+| Triangles per frame | Over the fixed capture run, counted with the new level culling alone: mean 3,614, 95th percentile 5,421, highest 7,458; frames over the 6,500 budget fell from 47 to 22. The effects changes merged afterwards remove more and have not been recounted |
+| Level mesh | 6,880 triangles, built in about 0.5 to 0.6 s |
 | Enemies alive at once | Up to 7 |
-| Worst single frame | About 1.3 s when a new run builds its level (it was 0.7 s before the level gained lips, foam and inlays) |
+| Worst single frame | About 0.6 s when a new run builds its level (it was 1.3 s) |
 
 The art bible's budget is 4,500 triangles typical and 6,500 peak. The peak is
-exceeded in the largest fights.
+still exceeded in some frames of the largest fights.
 
 The 2D overlay is now recorded and handed to the graphics processor in one
 piece, so the CPU no longer waits while drawing the HUD. In the emulator the
@@ -83,17 +84,26 @@ time outside the render call fell from 18 to 28 ms to about 8 to 10 ms. ares
 charges little or nothing for pixel fill, so on a console the gain may be much
 smaller.
 
+The overlay (button L) and the `PERF` log also show the RDP's own clock and
+busy counters, so one run on a MiSTer can say which processor is the limit.
+ares reports only the clock; the busy counters read 0 there. Four build
+switches exist for A/B runs on hardware: `FLOOR_FAST` (0, 1, 2), `VI_DEDITHER`,
+`LEVEL_LIGHTS` and `HUD`; see the Makefile header.
+
 ## Known issues
 
-- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly", and it judged the pass before this one.
-- Animation, effect timing and telegraph growth have only been judged from still frames, never in motion by a person.
-- Triangle peaks of about 7,000 exceed the 6,500 budget. Wind-up markers, projectile halos and burn flames added triangles in this pass.
-- Frame rate dips to about 27 in the biggest fights, in the emulator.
-- A hitch of about 1.3 s when a run starts. Sound is now fed during it, which has not been listened to.
-- The level is drawn with full anti-aliasing again to remove dotted floor joints; its cost on hardware is unknown.
+- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly" (about 70% in quiet rooms, half in combat), and it judged the pass before this one.
+- Animation and effects have been judged from eight-frame strips (`scripts/shots.sh --motion`), not yet by a person playing.
+- Some frames of the biggest fights still exceed the 6,500-triangle budget (22 frames of the fixed run, highest 7,458, counted before the cheaper effects were merged).
+- A hitch of about 0.6 s when a run starts. Sound is fed during it, which has not been listened to.
+- The level is drawn with full anti-aliasing to avoid ragged floor joints; its cost on hardware is unknown. Floors skip the Z compare to win some of it back.
 - Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
-- Entities wading through water stand about 0.19 m above the lowered surface.
-- On the title screen the hero can stand behind the menu.
+- Telegraph and loot markers over the pool float about 0.2 m above the lowered water.
+- Merged damage numbers pick the nearest enemy of the same kind, so in a tight crowd a hit can be added to a neighbour's number.
+- The HUD fade over fighters has no hysteresis and may flicker when a fighter stands on a group's edge.
+- The boss cleave warning is still a broad saturated arc.
+- The inventory stat block is tight: a three-digit Armor value would nearly touch its label.
+- The pool is a straight-edged rectangle, and the edge of the world still shows as flat dark wedges in places.
 - Walls on the camera side can still hide the hero in places; there is no cut-away.
 - No arrows for threats outside the view.
 - The level layout is fixed; only encounters and loot vary between runs.

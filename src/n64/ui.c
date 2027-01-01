@@ -7,6 +7,8 @@
 #include "hud.h"
 #include "scene.h"
 #include "sound.h"
+#include "input.h"
+#include <stdarg.h>
 
 #define CX (SCREEN_W / 2)
 
@@ -85,7 +87,34 @@ V3 ui_title_focus(const Level *L, float time)
   const Room *r = &L->rooms[(int)(time / TITLE_ROOM_SECONDS) % maxi(1, L->room_count)];
   float cx = (r->x0 + r->x1 + 1) * 0.5f * TILE_SIZE, cz = (r->z0 + r->z1 + 1) * 0.5f * TILE_SIZE;
   float rx = (r->x1 - r->x0) * 0.3f * TILE_SIZE, rz = (r->z1 - r->z0) * 0.3f * TILE_SIZE;
+  // Where the Ashwarden waits, look well to screen-right of him, so he stands
+  // clear to the left of the name and the menu, and barely drift.
+  V2 h = L->player_start;
+  if (level_room_at(L, h, 0.0f) == (int)(r - L->rooms))
+    return v3(h.x + 2.4f + fm_sinf(time * 0.21f) * 0.25f, 0.9f, h.z - 2.4f + fm_sinf(time * 0.21f) * 0.25f);
   return v3(cx + fm_sinf(time * 0.21f) * rx, 0.9f, cz + fm_sinf(time * 0.42f) * rz);
+}
+
+// The controls in three columns on a framed strip, each button in gold. The
+// wording comes from input_mapping_brief(), split where it leaves a wide gap.
+static void controls_strip(void)
+{
+  static const short column[3] = {32, 97, 195};
+  hud_panel(SAFE_X, 190, SAFE_R, SAFE_B, IRON);
+  int n = 0;
+  for (int line = 0; line < 2; line++) {
+    for (const char *p = input_mapping_brief(line); *p && n < 6; n++) {
+      const char *end = strstr(p, "  ");
+      int len = end ? (int)(end - p) : (int)strlen(p);
+      int button = (int)strcspn(p, " ");
+      // Two of the first line's four go in each of the first two columns.
+      int col = n < 4 ? n / 2 : 2, row = n < 4 ? n % 2 : n - 4;
+      gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, column[col], 195 + 13 * row, "%.*s^00%.*s",
+               button, p, len - button, p + button);
+      p += len;
+      while (*p == ' ') p++;
+    }
+  }
 }
 
 // A small cut gem, the mark used on dividers and beside the chosen item.
@@ -142,7 +171,7 @@ static void menu_item(float y, bool selected, float time, const char *text)
     diamond(CX - half - lean, (int)y + 8, 3, gfx_style_color(ST_EMBER));
     diamond(CX + half + lean, (int)y + 8, 3, gfx_style_color(ST_EMBER));
   }
-  gfx_text(FONT_BIG, selected ? ST_GOLD : ST_GREY, AL_CENTER, CX, y, "%s", text);
+  gfx_text(FONT_BIG, selected ? ST_GOLD : ST_WHITE, AL_CENTER, CX, y, "%s", text);
 }
 
 void ui_title_draw(float time, bool can_save)
@@ -167,7 +196,7 @@ void ui_title_draw(float time, bool can_save)
   } else if (title_has_save) {
     hud_panel(92, 100, 228, 170, RULE);
     menu_item(108, title_cursor == 0, time, "Continue");
-    gfx_text(FONT_SMALL, title_cursor == 0 ? ST_WHITE : ST_DIM, AL_CENTER, CX, 129,
+    gfx_text(FONT_SMALL, title_cursor == 0 ? ST_WHITE : ST_GREY, AL_CENTER, CX, 129,
              "Level %d    Depth %d", title_level, title_depth);
     menu_item(146, title_cursor == 1, time, "New Game");
   } else {
@@ -176,9 +205,8 @@ void ui_title_draw(float time, bool can_save)
   }
 
   if (!can_save)
-    gfx_text(FONT_SMALL, ST_RED, AL_CENTER, CX, 176, "No save memory - progress will not be kept");
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 196, "%s", input_mapping_brief(0));
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 208, "%s", input_mapping_brief(1));
+    gfx_text(FONT_SMALL, ST_RED, AL_CENTER, CX, 175, "No save memory: progress will be lost");
+  controls_strip();
 }
 
 // ---- Opening card ---------------------------------------------------------------
@@ -207,7 +235,7 @@ void ui_intro_draw(int frames)
   story_line(frames, 30, ST_GOLD, 158, "You are an Ashwarden.");
   story_line(frames, 36, ST_GOLD, 175, "Carry the fire down.");
   if (frames > 75)
-    gfx_text(FONT_SMALL, (frames / 16) & 1 ? ST_GREY : ST_WHITE, AL_CENTER, CX, 202, "A  Descend");
+    gfx_text(FONT_SMALL, (frames / 16) & 1 ? ST_GOLD : ST_WHITE, AL_CENTER, CX, 202, "A  Descend");
 }
 
 // ---- Inventory ------------------------------------------------------------------
@@ -219,7 +247,7 @@ void ui_intro_draw(int frames)
 #define BAG_Y 76
 #define BAG_COLS 4
 #define BAG_ROWS (BAG_SLOTS / BAG_COLS)
-#define PANEL_X 139
+#define PANEL_X 150
 #define PANEL_TOP 39
 #define PANEL_BOTTOM 208
 
@@ -368,7 +396,7 @@ static void draw_details(const World *w)
   hud_panel(PANEL_X, PANEL_TOP, SAFE_R, PANEL_BOTTOM, item_empty(it) ? IRON : scene_rarity_color(it->rarity));
   if (item_empty(it)) {
     static const char *const slot_label[EQUIP_SLOTS] = {"No weapon", "No armor", "No charm"};
-    gfx_text(FONT_BIG, ST_DIM, AL_LEFT, x, y, "%s", equipped ? slot_label[inv_col] : "Empty");
+    gfx_text(FONT_BIG, ST_GREY, AL_LEFT, x, y, "%s", equipped ? slot_label[inv_col] : "Empty");
     return;
   }
 
@@ -378,19 +406,19 @@ static void draw_details(const World *w)
   const Item *worn = &p->equip[it->slot - 1];
   int diff = item_score(it) - item_score(worn);
   draw_art(x, y, it);
-  gfx_text(FONT_SMALL, hud_rarity_style(it->rarity), AL_LEFT, x + 42, y + 2, "%s", item_rarity_name(it->rarity));
+  gfx_text(FONT_SMALL, hud_rarity_style(it->rarity), AL_LEFT, x + 42, y, "%s", item_rarity_name(it->rarity));
   if (it->slot == SLOT_WEAPON)          // the headline number sits beside the icon
     gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x + 42, y + 13, "Damage %d-%d", item_weapon_min(it), item_weapon_max(it));
   else if (it->slot == SLOT_ARMOR)
     gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x + 42, y + 13, "Armor %d", item_armor_base(it));
   else
-    gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, x + 42, y + 13, "%s", item_slot_name(it->slot));
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, x + 42, y + 13, "%s", item_slot_name(it->slot));
   if (equipped)
-    gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, x + 42, y + 25, "Equipped");
+    gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, x + 42, y + 26, "Equipped");
   else if (item_empty(worn))
-    gfx_text(FONT_SMALL, ST_GREEN, AL_LEFT, x + 42, y + 25, "Slot is free");
+    gfx_text(FONT_SMALL, ST_GREEN, AL_LEFT, x + 42, y + 26, "Slot is free");
   else
-    gfx_text(FONT_SMALL, diff > 0 ? ST_GREEN : diff < 0 ? ST_RED : ST_GREY, AL_LEFT, x + 42, y + 25, "%s",
+    gfx_text(FONT_SMALL, diff > 0 ? ST_GREEN : diff < 0 ? ST_RED : ST_WHITE, AL_LEFT, x + 42, y + 26, "%s",
              diff > 0 ? "Upgrade" : diff < 0 ? "Downgrade" : "Even trade");
   y += 40;
 
@@ -398,7 +426,7 @@ static void draw_details(const World *w)
     if (it->aff_type[i] == AF_NONE) continue;
     item_affix_text(it, i, buf, sizeof(buf));
     gfx_text(FONT_SMALL, ST_MAGIC, AL_LEFT, x, y, "%s", buf);
-    y += 11;
+    y += 12;
   }
   if (it->legend != LEG_NONE)
     y += paragraph(FONT_SMALL, ST_LEGEND, x, y + 1, width, item_legend_text(it)) + 3;
@@ -408,13 +436,25 @@ static void draw_details(const World *w)
   // Changes against what is worn, two to a row, standing on the panel's foot.
   StatDiff d[10];
   int n = stat_diffs(p, it, d);
-  int rows = mini((n + 1) / 2, maxi(0, (int)(PANEL_BOTTOM - 6 - y) / 10));
+  int rows = mini((n + 1) / 2, maxi(0, (int)(PANEL_BOTTOM - 5 - y) / 12));
   if (rows == 0) return;
-  float top = PANEL_BOTTOM - 6 - rows * 10;
+  float top = PANEL_BOTTOM - 5 - rows * 12;
   if (top - y >= 3) gfx_rect(x, top - 3, x + width, top - 2, IRON);
   for (int i = 0; i < mini(n, rows * 2); i++)
-    gfx_text(FONT_SMALL, d[i].delta > 0 ? ST_GREEN : ST_RED, AL_LEFT, x + (i & 1) * 72, top + (i / 2) * 10,
+    gfx_text(FONT_SMALL, d[i].delta > 0 ? ST_GREEN : ST_RED, AL_LEFT, x + (i & 1) * 68, top + (i / 2) * 12,
              "%s %+d", d[i].name, d[i].delta);
+}
+
+static void __attribute__((format(printf, 5, 6)))
+stat_line(float x, float right, float y, const char *name, const char *fmt, ...)
+{
+  char buf[24];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, x, y, "%s", name);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, right, y, "%s", buf);
 }
 
 void ui_inventory_draw(const World *w)
@@ -423,13 +463,13 @@ void ui_inventory_draw(const World *w)
   const Stats *s = &p->stats;
   gfx_rect(0, 0, SCREEN_W, SCREEN_H, SHADE);
   gfx_text(FONT_BIG, ST_GOLD, AL_LEFT, SAFE_X, SAFE_Y, "Inventory");
-  gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, SAFE_R, SAFE_Y + 5, "Level %d    Depth %d", p->level, w->depth + 1);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, SAFE_R, SAFE_Y + 5, "Level %d    Depth %d", p->level, w->depth + 1);
   gfx_rect(SAFE_X, 36, SAFE_R, 37, RULE);
   hud_panel(SAFE_X, PANEL_TOP, PANEL_X - 3, PANEL_BOTTOM, IRON);
 
   for (int i = 0; i < EQUIP_SLOTS; i++)
     draw_cell(GRID_X + CELL_PITCH * i, EQUIP_Y, &p->equip[i], inv_row == 0 && inv_col == i, false, false);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, GRID_X + CELL_PITCH * EQUIP_SLOTS + 1, EQUIP_Y + 8, "Worn");
+  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, GRID_X + CELL_PITCH * EQUIP_SLOTS + 1, EQUIP_Y + 6, "Worn");
 
   for (int i = 0; i < BAG_SLOTS; i++) {
     const Item *it = &p->bag[i];
@@ -440,19 +480,23 @@ void ui_inventory_draw(const World *w)
               inv_row == row + 1 && inv_col == col, inv_armed == i, better);
   }
 
-  float y = BAG_Y + CELL_PITCH * BAG_ROWS + 2;
-  const float sx = SAFE_X + 5;
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, sx, y, "Damage %d-%d", s->dmg_min, s->dmg_max);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, sx, y + 11, "Life %d Armor %d", s->hp_max, s->armor);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, sx, y + 22, "Crit %d%% Haste %d%%", s->crit_pct, s->aspd_pct);
-  gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, sx, y + 33, "Move %d%% Burn %d%%", s->move_pct, s->burn_pct);
+  // The hero's totals: gold names, white figures set against each column's edge.
+  float y = BAG_Y + CELL_PITCH * BAG_ROWS + 3;
+  const float lx = SAFE_X + 5, mx = SAFE_X + 63, right = PANEL_X - 7;
+  stat_line(lx, right, y, "Damage", "%d-%d", s->dmg_min, s->dmg_max);
+  stat_line(lx, mx - 4, y + 13, "Life", "%d", s->hp_max);
+  stat_line(mx, right, y + 13, "Armor", "%d", s->armor);
+  stat_line(lx, mx - 4, y + 26, "Haste", "%d%%", s->aspd_pct);
+  stat_line(mx, right, y + 26, "Burn", "%d%%", s->burn_pct);
+  stat_line(lx, mx - 4, y + 39, "Crit", "%d%%", s->crit_pct);
+  stat_line(mx, right, y + 39, "Move", "%d%%", s->move_pct);
 
   draw_details(w);
 
   if (inv_armed >= 0)
-    gfx_text(FONT_SMALL, ST_RED, AL_LEFT, SAFE_X, SAFE_B - 11, "C-Left again to discard this item");
+    gfx_text(FONT_SMALL, ST_RED, AL_LEFT, SAFE_X, SAFE_B - 12, "C-Left again to discard this item");
   else
-    gfx_text(FONT_SMALL, ST_GREY, AL_LEFT, SAFE_X, SAFE_B - 11, "A Equip    C-Left Discard    B Close");
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, SAFE_B - 12, "A Equip    C-Left Discard    B Close");
 }
 
 // ---- Death and victory ------------------------------------------------------------
@@ -465,7 +509,7 @@ void ui_death_draw(const World *w, int frames)
   hud_panel(36, 34, SCREEN_W - 36, 210, RGBA32(132, 38, 34, 255));
   gfx_text(FONT_TITLE, ST_RED, AL_CENTER, CX, 44, "FALLEN");
   gfx_rect(CX - 72, 82, CX + 72, 83, RGBA32(150, 30, 30, 255));
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 88, "The tide keeps what it takes");
+  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, CX, 88, "The tide keeps what it takes");
   clock_text(time, sizeof(time), w->tick);
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 112, "Kills %lu   Time %s", (unsigned long)w->kills, time);
   gfx_text(FONT_SMALL, ST_GOLD, AL_CENTER, CX, 138, "Your level and gear are kept");
@@ -485,10 +529,10 @@ void ui_victory_draw(const World *w, int frames)
 
   gfx_text(FONT_TITLE, ST_GOLD, AL_CENTER, CX, 22, "VICTORY");
   gfx_rect(CX - 84, 60, CX + 84, 61, RGBA32(60, 170, 150, 255));
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, CX, 66, "The Drowned Prior is ash");
+  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, CX, 66, "The Drowned Prior is ash");
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 86, "Time %s", time);
   if (record) gfx_text(FONT_BIG, ST_GREEN, AL_CENTER, CX, 106, "New best time");
-  else gfx_text(FONT_BIG, ST_GREY, AL_CENTER, CX, 106, "Best %s", best);
+  else gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 106, "Best %s", best);
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 126, "Kills %lu", (unsigned long)w->kills);
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 146, "Damage taken %lu", (unsigned long)w->damage_taken);
   gfx_text(FONT_BIG, ST_TEAL, AL_CENTER, CX, 170, "Next: Depth %d", mini(w->depth + 1, DEPTH_CAP) + 1);

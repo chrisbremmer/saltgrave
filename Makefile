@@ -6,8 +6,19 @@
 #                               use scripts/shots.sh, which also builds the sheets)
 #   ./build.sh SHOTS=2       -> saltgrave-motion.z64 (the same run, dumping short bursts of
 #                               consecutive frames of each move; scripts/shots.sh --motion)
+#
+# A/B switches for measuring on a console (overlay: L button). Each defaults to
+# the shipped behaviour; any other value builds a ROM with the switch in its name.
+#   FLOOR_FAST=0|2  0 floors depth-tested like the walls, 2 also not anti-aliased (default 1: no depth test)
+#   VI_DEDITHER=0   video filter resamples only (default 1: plus anti-alias and de-dither)
+#   LEVEL_LIGHTS=2  level lit by the hero's light and the brightest other (default 4)
+#   HUD=0           no play HUD; floating numbers stay (default 1)
 AUTOPLAY ?= 0
 SHOTS ?= 0
+FLOOR_FAST ?= 1
+VI_DEDITHER ?= 1
+LEVEL_LIGHTS ?= 4
+HUD ?= 1
 
 ifeq ($(SHOTS),2)
 override AUTOPLAY := 1
@@ -25,6 +36,23 @@ BUILD_DIR = build/game
 ROM       = saltgrave
 endif
 
+# Switched builds get their own objects and ROM name, so they never mix.
+AB :=
+ifneq ($(FLOOR_FAST),1)
+AB := $(AB)-floor$(FLOOR_FAST)
+endif
+ifneq ($(VI_DEDITHER),1)
+AB := $(AB)-vi$(VI_DEDITHER)
+endif
+ifneq ($(LEVEL_LIGHTS),4)
+AB := $(AB)-lights$(LEVEL_LIGHTS)
+endif
+ifneq ($(HUD),1)
+AB := $(AB)-hud$(HUD)
+endif
+BUILD_DIR := $(BUILD_DIR)$(AB)
+ROM       := $(ROM)$(AB)
+
 ASSETS = build/assets
 FS     = build/filesystem
 GEN    = build/gen
@@ -37,7 +65,9 @@ N64_ROM_TITLE      = "SALTGRAVE"
 N64_ROM_SAVETYPE   = eeprom4k
 N64_ROM_REGIONFREE = 1
 
-N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY) -DSHOTS=$(SHOTS)
+N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY) -DSHOTS=$(SHOTS) \
+              -DFLOOR_FAST=$(FLOOR_FAST) -DVI_DEDITHER=$(VI_DEDITHER) \
+              -DLEVEL_LIGHTS=$(LEVEL_LIGHTS) -DHUD=$(HUD)
 
 src  = $(wildcard src/*.c) $(wildcard src/game/*.c) $(wildcard src/n64/*.c)
 objs = $(src:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/$(GEN)/meshes.o
@@ -65,7 +95,7 @@ $(ASSETS)/.audio: tools/gen_audio.py
 
 build/fs.stamp: $(ASSETS)/.textures $(ASSETS)/.audio
 	@rm -rf $(FS) && mkdir -p $(FS)
-	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/trim.png
+	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/trim.png $(ASSETS)/seal.png
 	$(N64_MKSPRITE) -f I4 -o $(FS) $(ASSETS)/water.png $(ASSETS)/tx_*.png
 	$(N64_MKSPRITE) -f RGBA16 -o $(FS) $(ASSETS)/icon_*.png
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_small.fnt
@@ -86,7 +116,7 @@ $(BUILD_DIR)/$(ROM).elf: $(objs)
 $(ROM).z64: $(BUILD_DIR)/$(ROM).dfs
 
 clean:
-	rm -rf build saltgrave.z64 saltgrave-autoplay.z64 saltgrave-shots.z64
+	rm -rf build saltgrave*.z64
 
 -include $(objs:.o=.d)
 

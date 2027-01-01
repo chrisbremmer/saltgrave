@@ -19,6 +19,8 @@ typedef struct {
   bool active;
   bool swing;            // sword arc: waits for the windup, then snaps to the hero
   bool facing;           // turned to the camera (a flash in the air, not on the floor)
+  bool flame;            // an upright tongue of fire: `tilt` leans it, it flickers
+  float phase;           // flicker offset, radians
   uint8_t mesh, pass;
   int16_t delay, age, life;
   V3 pos;
@@ -43,6 +45,8 @@ typedef struct {
   uint8_t font, style;
   char sign;             // '+', '-' or 0
   int8_t dx;             // sideways drift in pixels over its life
+  uint8_t owner;         // enemy slot + 1 while further hits may add to it, else 0
+  uint8_t quiet;         // ticks since the last hit was added
 } Number;
 
 typedef struct {
@@ -65,9 +69,11 @@ static int heal_sum, heal_wait;    // small heals are pooled into one number
 static V2 heal_pos;
 #define BURN_POOLS 6
 static struct { V3 at; int16_t sum; uint8_t wait; } burn_pool[BURN_POOLS];   // burn ticks, per target
+static bool boss_up;               // the boss bar is on screen: numbers stay under it
 static Rng rng;
 
 #define NUMBER_LIFE 26
+#define MERGE_TICKS 14             // a little over the gap between two cuts of a combo
 
 static inline float yaw_of(V2 d) { return atan2f(d.x, d.z); }
 static inline float frand(float lo, float hi) { return rng_frange(&rng, lo, hi); }
@@ -85,6 +91,7 @@ void fx_reset(void)
   shake = v3(0, 0, 0);
   flash_alpha = 0;
   heal_sum = heal_wait = 0;
+  boss_up = false;
   memset(burn_pool, 0, sizeof(burn_pool));
   rng_seed(&rng, 0xF00D, 7);
 }
@@ -106,13 +113,13 @@ static MeshFx *mesh_fx(int mesh, DrawPass pass, V3 pos, float s0, float s1, int 
 // An expanding circle on the floor.
 static MeshFx *ring(V2 at, float r0, float r1, int life, color_t c)
 {
-  return mesh_fx(MESH_RING, PASS_DECAL, v3(at.x, 0.05f, at.z), r0, r1, life, c);
+  return mesh_fx(r1 <= 1.6f ? MESH_RING_S : MESH_RING, PASS_DECAL, v3(at.x, 0.05f, at.z), r0, r1, life, c);
 }
 
 // A soft glow on the floor that fades where it lies.
 static MeshFx *glow(V2 at, float radius, int life, color_t c)
 {
-  return mesh_fx(MESH_DISC_SOFT, PASS_DECAL, v3(at.x, 0.045f, at.z), radius * 0.7f, radius, life, c);
+  return mesh_fx(radius < 2.0f ? MESH_SPOT : MESH_DISC_SOFT, PASS_DECAL, v3(at.x, 0.045f, at.z), radius * 0.7f, radius, life, c);
 }
 
 // A short bloom in the air, turned to the camera and pulled `lift` metres toward
@@ -120,7 +127,7 @@ static MeshFx *glow(V2 at, float radius, int life, color_t c)
 static void flare(V3 at, float r0, float r1, int life, color_t c, float lift)
 {
   V3 pos = v3(at.x + lift * 0.47f, at.y + lift * 0.74f, at.z + lift * 0.47f);
-  mesh_fx(MESH_DISC_SOFT, PASS_ALPHA, pos, r0, r1, life, c)->facing = true;
+  mesh_fx(MESH_SPOT, PASS_ALPHA, pos, r0, r1, life, c)->facing = true;
 }
 
 static void light(V2 at, color_t c, float radius, int life)
@@ -157,12 +164,39 @@ static void rise(V2 at, int n, color_t c, float radius, int life)
   }
 }
 
-static void number(V3 at, int value, int font, int style, char sign)
+static Number *number(V3 at, int value, int font, int style, char sign)
 {
   static const int8_t fan[6] = {0, -13, 12, -6, 17, -18};
   numbers[next_number] = (Number){at, (int16_t)value, 0, (uint8_t)font, (uint8_t)style, sign,
-                                  fan[next_number % 6]};
+                                  fan[next_number % 6], 0, 0};
+  Number *n = &numbers[next_number];
   next_number = (next_number + 1) % MAX_NUMBERS;
+  return n;
+}
+
+// Blows that land on one enemy close together add into one number, which hops
+// back to the blow; a critical among them turns the whole sum gold.
+static void hit_number(const World *w, const Event *e, V3 at)
+{
+  int owner = 0;
+  float best = 4.0f;
+  for (int i = 0; i < MAX_ENEMIES; i++) {
+    const Enemy *o = &w->enemies[i];
+    if (o->state == ES_NONE || o->type != e->b) continue;
+    float dx = o->pos.x - e->pos.x, dz = o->pos.z - e->pos.z;
+    if (dx * dx + dz * dz < best) { best = dx * dx + dz * dz; owner = i + 1; }
+  }
+  for (int i = 0; owner && i < MAX_NUMBERS; i++) {
+    Number *n = &numbers[i];
+    if (n->owner != owner || n->age >= NUMBER_LIFE || n->quiet > MERGE_TICKS) continue;
+    n->pos = at;
+    n->value += (int16_t)e->value;
+    n->age = (int16_t)mini(n->age, 4);
+    n->quiet = 0;
+    if (e->a) { n->font = FONT_BIG; n->style = ST_GOLD; }
+    return;
+  }
+  number(at, e->value, e->a ? FONT_BIG : FONT_SMALL, e->a ? ST_GOLD : ST_WHITE, 0)->owner = (uint8_t)owner;
 }
 
 // Burning ticks every few frames for a point or two. Shown one by one they pile
@@ -178,7 +212,7 @@ static void burn_number(V3 at, int value)
     burn_pool[i].sum += (int16_t)value;
     return;
   }
-  if (spare < 0) { number(at, value, FONT_SMALL, ST_EMBER, 0); return; }
+  if (spare < 0) { number(at, value, FONT_SMALL, ST_EMBER, 0)->dx = 22; return; }
   burn_pool[spare].at = at;
   burn_pool[spare].sum = (int16_t)value;
   burn_pool[spare].wait = 0;
@@ -251,16 +285,13 @@ void fx_event(const World *w, const Event *e)
       at.y = enemy_chest(e->b);
       V2 push = v2_scale(e->dir, e->a ? 5.0f : 3.5f);
       burst(at, e->a ? 12 : 6, e->a ? GOLD : SPARK, 3.0f, 3.5f, 14.0f, 10, e->a ? 3 : 2, push);
-      flare(at, e->a ? 0.6f : 0.35f, e->a ? 1.3f : 0.8f, e->a ? 5 : 4, RGBA32(255, 205, 120, e->a ? 230 : 180),
+      flare(at, e->a ? 0.6f : 0.35f, e->a ? 1.3f : 0.8f, e->a ? 5 : 4, RGBA32(255, 205, 120, e->b == EN_BOSS ? 110 : e->a ? 230 : 180),   // light on the Prior: he must stay teal
             e->b == EN_BOSS ? 1.8f : 1.1f);
-      at.y += 0.8f;
-      if (e->a) {
-        number(at, e->value, FONT_BIG, ST_GOLD, 0);
-        add_trauma(0.22f);
-      } else {
-        number(at, e->value, FONT_SMALL, ST_WHITE, 0);
-        add_trauma(0.06f);
-      }
+      // The Prior's numbers start on his chest: from above his head they would
+      // all be squashed against the underside of his health bar.
+      at.y += e->b == EN_BOSS ? -0.3f : 0.8f;
+      hit_number(w, e, at);
+      add_trauma(e->a ? 0.22f : 0.06f);
       break;
     }
 
@@ -328,23 +359,30 @@ void fx_event(const World *w, const Event *e)
 
     case EV_SWEEP: {
       const float radius = 3.4f;
-      // A white-gold front racing out, a burning field behind it, a hot heart.
+      // A white-gold front racing out and a band of fire with a hot inner rim,
+      // on which the flames stand.
       ring(e->pos, 0.6f, radius * 1.08f, 9, RGBA32(255, 225, 140, 255));
-      ring(e->pos, 0.3f, radius * 0.75f, 11, RGBA32(255, 120, 35, 220))->delay = 2;
-      mesh_fx(MESH_DISC, PASS_DECAL, v3(e->pos.x, 0.048f, e->pos.z), 0.8f, radius, 11, RGBA32(255, 140, 40, 235));
-      glow(e->pos, radius, 9, RGBA32(255, 190, 90, 230));
+      mesh_fx(MESH_FIRE_RING, PASS_DECAL, v3(e->pos.x, 0.048f, e->pos.z), radius * 0.6f, radius, 14,
+              RGBA32(255, 255, 255, 250))->delay = 1;
+      glow(e->pos, radius * 0.8f, 8, RGBA32(255, 190, 90, 200));
       flare(v3(e->pos.x, 1.0f, e->pos.z), 0.8f, 2.2f, 4, RGBA32(255, 190, 90, 190), 1.1f);
-      for (int i = 0; i < 8; i++) {                       // a ring of flames that gutters out
-        float a = TAU * i / 8.0f + 0.3f;
+      for (int i = 0; i < 7; i++) {                       // uneven flames that gutter out
+        int h = (i * 157 + 71) % 101, g = (i * 59 + 13) % 97;
+        float size = 0.6f + 0.7f * h / 100.0f;
+        float a = TAU * i / 7.0f + 0.3f + 0.35f * (g / 96.0f - 0.5f);
         V3 fp = v3(e->pos.x + fm_sinf(a) * radius * 0.8f, 0.0f, e->pos.z + fm_cosf(a) * radius * 0.8f);
-        MeshFx *f = mesh_fx(MESH_FLAME, PASS_ALPHA, fp, 3.0f, 1.2f, 12 + (i & 3), RGBA32(255, 255, 255, 230));
-        f->height = 2.8f;
+        MeshFx *f = mesh_fx(MESH_LICK, PASS_ALPHA, fp, 1.5f * size, 0.9f * size, 10 + g % 7,
+                            RGBA32(255, 255, 255, 245));
+        f->flame = true;
+        f->height = 2.1f * size;
+        f->phase = 2.4f * i;
+        f->tilt = -0.35f * (g / 96.0f) * (fm_sinf(a) - fm_cosf(a)) * 0.707f;   // outward on screen
+        f->mirror = i & 1 ? -1.0f : 1.0f;
         f->delay = (int16_t)(1 + (i & 1));
       }
       burst(at, 22, EMBER, 7.5f, 4.0f, 7.0f, 16, 3, v2(0, 0));
       light(e->pos, RGBA32(255, 150, 60, 255), 10.0f, 10);
       add_trauma(0.4f);
-      flash(RGBA32(255, 140, 40, 255), 70.0f);
       break;
     }
 
@@ -414,7 +452,6 @@ void fx_event(const World *w, const Event *e)
       if (e->b == RARITY_LEGENDARY) {
         ring(e->pos, 0.3f, 3.0f, 16, with_alpha(scene_rarity_color(e->b), 240));
         light(e->pos, RGBA32(255, 130, 40, 255), 8.0f, 14);
-        flash(RGBA32(255, 150, 60, 255), 60.0f);
       }
       break;
 
@@ -425,7 +462,6 @@ void fx_event(const World *w, const Event *e)
       b->height = 5.0f;
       rise(e->pos, 20, GOLD, 1.2f, 28);
       light(e->pos, RGBA32(235, 190, 90, 255), 9.0f, 16);
-      flash(GOLD, 70.0f);
       break;
     }
 
@@ -508,21 +544,27 @@ void fx_tick(const World *w)
     }
   }
 
-  for (int i = 0; i < MAX_NUMBERS; i++)
+  for (int i = 0; i < MAX_NUMBERS; i++) {
     if (numbers[i].age < NUMBER_LIFE) numbers[i].age++;
+    if (numbers[i].quiet < 255) numbers[i].quiet++;
+  }
+
+  boss_up = false;
+  for (int i = 0; i < MAX_ENEMIES; i++)
+    if (enemy_alive(&w->enemies[i]) && w->enemies[i].type == EN_BOSS) boss_up = true;
 
   for (int i = 0; i < MAX_FXLIGHTS; i++)
     if (lights[i].age < lights[i].life) lights[i].age++;
 
   for (int i = 0; i < BURN_POOLS; i++)
     if (burn_pool[i].sum > 0 && ++burn_pool[i].wait >= 30) {
-      number(burn_pool[i].at, burn_pool[i].sum, FONT_SMALL, ST_EMBER, 0);
+      number(burn_pool[i].at, burn_pool[i].sum, FONT_SMALL, ST_EMBER, 0)->dx = 22;
       burn_pool[i].sum = 0;
     }
 
   // Leech and regeneration heal a point or two per hit; show them as one sum.
   if (heal_sum > 0 && ++heal_wait >= 12) {
-    number(v3(heal_pos.x, 2.0f, heal_pos.z), heal_sum, FONT_SMALL, ST_GREEN, '+');
+    number(v3(heal_pos.x, 2.0f, heal_pos.z), heal_sum, FONT_SMALL, ST_GREEN, '+')->dx = -16;
     heal_sum = heal_wait = 0;
   }
 
@@ -549,9 +591,11 @@ void fx_draw_world(void)
     color_t c = m->color;
     if (m->pass != PASS_GLOW) c.a = (uint8_t)(c.a * (1.0f - t * t));
     Xf turn = m->facing ? xf_mul(xf_rot_y(TAU / 8), xf_rot_x(0.733f))
+            : m->flame  ? xf_mul(xf_rot_y(TAU / 8), xf_rot_z(m->tilt))
                         : xf_mul(xf_rot_y(m->yaw + m->spin * m->age), xf_rot_z(m->tilt));
+    float high = m->flame ? m->height * (1.0f + 0.25f * fm_sinf(m->age * 2.1f + m->phase)) : m->height;
     Xf xf = xf_mul(xf_translate(m->pos.x, m->pos.y, m->pos.z),
-                   xf_mul(turn, xf_scale(s * m->mirror, m->height, s)));
+                   xf_mul(turn, xf_scale(s * m->mirror, high, s)));
     gfx_draw((DrawPass)m->pass, m->mesh, &xf, c);
   }
 
@@ -593,6 +637,7 @@ void fx_draw_2d(void)
     float rise = 1.0f - (1.0f - t) * (1.0f - t);
     sy -= 22.0f * rise + gfx_font_height(n->font);
     sx += n->dx * rise;
+    if (boss_up && sy < 40 && sy > -24) sy = 40;          // under the boss's name and bar
     if (sx < 24 || sx > SCREEN_W - 24 || sy < 16 || sy > SCREEN_H - 40) continue;
     int style = t > 0.8f ? ST_DIM : n->style;
     if (n->sign) gfx_text(n->font, style, AL_CENTER, sx, sy, "%c%d", n->sign, n->value);

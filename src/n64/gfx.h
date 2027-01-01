@@ -77,6 +77,12 @@ int gfx_draw_count(void);
 uint64_t gfx_fb_wait_ticks(void);   // time the last frame waited for a free framebuffer     // meshes submitted last frame
 int gfx_tri_count(void);      // triangles submitted last frame (before culling)
 void gfx_add_tris(int n);
+// Is a box (vertex units, as the level is built) inside the camera's view?
+// Valid while a world is being rendered.
+bool gfx_box_visible(const int16_t lo[3], const int16_t hi[3]);
+// The RDP's own counters over the last frame period, in 62.5 MHz ticks.
+typedef struct { uint32_t clock, buf_busy, pipe_busy, tmem_busy; } GfxRdp;
+GfxRdp gfx_rdp_counters(void);
 int gfx_text_count(void);     // 2D text and rectangle calls last frame,
 int gfx_rect_count(void);     // not counting direct rdpq drawing
 

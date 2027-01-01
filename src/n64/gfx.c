@@ -133,7 +133,8 @@ void gfx_init(void)
 {
   // The video interface resolves the renderer's edge anti-aliasing and removes
   // its dither pattern; both are done by the display hardware at no frame cost.
-  display_init(RESOLUTION_320x240, DEPTH_16_BPP, FB_COUNT, GAMMA_NONE, FILTERS_RESAMPLE_ANTIALIAS_DEDITHER);
+  display_init(RESOLUTION_320x240, DEPTH_16_BPP, FB_COUNT, GAMMA_NONE,
+               VI_DEDITHER ? FILTERS_RESAMPLE_ANTIALIAS_DEDITHER : FILTERS_RESAMPLE);
   rdpq_init();
   t3d_init((T3DInitParams){});
   viewport = t3d_viewport_create_buffered(FB_COUNT);
@@ -155,8 +156,23 @@ static surface_t *cur_fb;         // the framebuffer being drawn this frame
 
 // ---- Frame collection ---------------------------------------------------------
 
+// The counters run free and stick at 24 bits; read them and start again once a
+// frame, so each reading is the RDP's work over one frame period.
+static GfxRdp rdp_count;
+
+static void sample_rdp(void)
+{
+  rdp_count = (GfxRdp){*DP_CLOCK & 0xFFFFFF, *DP_BUSY & 0xFFFFFF,
+                       *DP_PIPE_BUSY & 0xFFFFFF, *DP_TMEM_BUSY & 0xFFFFFF};
+  *DP_STATUS = DP_WSTATUS_RESET_CLOCK_COUNTER | DP_WSTATUS_RESET_CMD_COUNTER |
+               DP_WSTATUS_RESET_PIPE_COUNTER | DP_WSTATUS_RESET_TMEM_COUNTER;
+}
+
+GfxRdp gfx_rdp_counters(void) { return rdp_count; }
+
 void gfx_begin(void)
 {
+  sample_rdp();
   frame_idx = (frame_idx + 1) % FB_COUNT;
   mat_used = 0;
   light_n = 0;
@@ -288,7 +304,7 @@ static void set_fog(bool on)
 {
   if (on) {
     rdpq_mode_fog(RDPQ_FOG_STANDARD);
-    rdpq_set_fog_color(RGBA32(5, 8, 12, 0xFF));
+    rdpq_set_fog_color(RGBA32(17, 13, 22, 0xFF));
     t3d_fog_set_range(FOG_NEAR * WORLD_SCALE, FOG_FAR * WORLD_SCALE);
     t3d_fog_set_enabled(true);
   } else {
@@ -296,6 +312,10 @@ static void set_fog(bool on)
     t3d_fog_set_enabled(false);
   }
 }
+
+#if LEVEL_LIGHTS == 2
+static int brightness(const Light *l) { return l->color[0] + l->color[1] + l->color[2]; }
+#endif
 
 void gfx_render_world(void (*draw_level)(void))
 {
@@ -316,7 +336,7 @@ void gfx_render_world(void (*draw_level)(void))
   rdpq_attach(cur_fb, display_get_zbuf());
   t3d_frame_start();
   t3d_viewport_attach(&viewport);
-  t3d_screen_clear_color(RGBA32(5, 8, 12, 0xFF));
+  t3d_screen_clear_color(RGBA32(17, 13, 22, 0xFF));
   t3d_screen_clear_depth();
 
   // 1. The level: baked torchlight in the vertex colours, with the hero's
@@ -329,9 +349,20 @@ void gfx_render_world(void (*draw_level)(void))
   set_fog(false);
   rdpq_mode_antialias(AA_STANDARD);
   t3d_light_set_ambient(black);
+  int lit_n = light_n;
   for (int i = 0; i < light_n; i++)
     t3d_light_set_point(i, lights[i].color, &lights[i].pos, lights[i].size, false);
-  t3d_light_set_count(light_n);
+#if LEVEL_LIGHTS == 2
+  // A/B: the hero's glow and only the brightest of the others.
+  if (light_n > 2) {
+    int best = 1;
+    for (int i = 2; i < light_n; i++)
+      if (brightness(&lights[i]) > brightness(&lights[best])) best = i;
+    t3d_light_set_point(1, lights[best].color, &lights[best].pos, lights[best].size, false);
+    lit_n = 2;
+  }
+#endif
+  t3d_light_set_count(lit_n);
   t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
   t3d_matrix_push_pos(1);
   t3d_matrix_set(identity_mat, true);
@@ -367,6 +398,10 @@ void gfx_render_world(void (*draw_level)(void))
     uint8_t glow[4] = {lights[0].color[0] / 2, lights[0].color[1] / 2, lights[0].color[2] / 2, 0};
     t3d_light_set_point(0, glow, &lights[0].pos, lights[0].size, false);
   }
+#if LEVEL_LIGHTS == 2
+  // Characters keep the light they always had in the second slot.
+  if (points > 1) t3d_light_set_point(1, lights[1].color, &lights[1].pos, lights[1].size, false);
+#endif
   t3d_light_set_directional(points, key, &key_dir);
   t3d_light_set_directional(points + 1, rim, &rim_dir);
   t3d_light_set_count(points + 2);
@@ -452,16 +487,22 @@ int gfx_rect_count(void) { return stat_rects; }
 int gfx_tri_count(void) { return stat_tris; }
 void gfx_add_tris(int n) { cur_tris += n; }
 
+bool gfx_box_visible(const int16_t lo[3], const int16_t hi[3])
+{
+  T3DVec3 min = {{lo[0], lo[1], lo[2]}}, max = {{hi[0], hi[1], hi[2]}};
+  return t3d_frustum_vs_aabb(&viewport.viewFrustum, &min, &max);
+}
+
 // ---- 2D ----------------------------------------------------------------------
 
 int gfx_font_height(int font)
 {
-  return font == FONT_SMALL ? 10 : font == FONT_BIG ? 18 : 34;
+  return font == FONT_SMALL ? 12 : font == FONT_BIG ? 18 : 34;
 }
 
 static int font_ascent(int font)
 {
-  return font == FONT_SMALL ? 8 : font == FONT_BIG ? 15 : 29;
+  return font == FONT_SMALL ? 10 : font == FONT_BIG ? 15 : 29;
 }
 
 void gfx_text(int font, int style, int align, float x, float y, const char *fmt, ...)

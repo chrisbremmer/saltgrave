@@ -152,8 +152,8 @@ static void motion_watch(void)
       const Enemy *e = &world.enemies[i];
       if (e->state == ES_NONE || e->state_t > 1) continue;
       float dx = e->pos.x - p->pos.x, dz = e->pos.z - p->pos.z;
-      if (dx * dx + dz * dz > 7.0f * 7.0f) continue;          // off screen: wait for a nearer one
       bool boss = e->type == EN_BOSS;
+      if (!boss && dx * dx + dz * dz > 7.0f * 7.0f) continue;   // off screen: wait for a nearer one
       if (e->state == ES_SPAWN) motion_start(boss ? M_BOSS_RISE : M_SPAWN, i, boss ? 8 : 3);
       else if (e->state == ES_DYING)
         motion_start(boss ? M_BOSS_DIE : e->type == EN_HUSK ? M_HUSK_DIE : e->type == EN_SPITTER ? M_SPIT_DIE : M_BRUTE_DIE,
@@ -484,18 +484,27 @@ static void update(float dt)
 
 // ---- Drawing ------------------------------------------------------------------------
 
+// The RDP's counters tick at the RCP's 62.5 MHz.
+static float rdp_ms(uint32_t ticks) { return ticks / 62500.0f; }
+
 static void draw_perf(void)
 {
-  gfx_rect(SAFE_X - 2, 28, SAFE_R, 82, RGBA32(0, 0, 0, 150));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "sim %.1f scene %.1f rdr %.1f hud %.1f",
+  gfx_rect(SAFE_X - 2, 28, SAFE_R, 116, RGBA32(0, 0, 0, 150));
+  GfxRdp r = gfx_rdp_counters();
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 90, "rdp %.1f buf %.1f pipe %.1f tmem %.1f",
+           (double)rdp_ms(r.clock), (double)rdp_ms(r.buf_busy), (double)rdp_ms(r.pipe_busy),
+           (double)rdp_ms(r.tmem_busy));
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 102, "floor %d vi %d lights %d hud %d",
+           FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 66, "sim %.1f scene %.1f rdr %.1f hud %.1f",
            (double)part_ms[PT_SIM], (double)part_ms[PT_SCENE], (double)part_ms[PT_RENDER],
            (double)part_ms[PT_HUD]);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 70, "snd %.1f wait %.1f  text %d rect %d",
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 78, "snd %.1f wait %.1f  text %d rect %d",
            (double)part_ms[PT_SOUND], (double)part_ms[PT_END], gfx_text_count(), gfx_rect_count());
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 30, "%.1f fps  %.1f ms  cpu %.1f",
            (double)display_get_fps(), (double)frame_ms, (double)cpu_ms);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 40, "tris %d  draws %d", gfx_tri_count(), gfx_draw_count());
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 50, "heap %d KB  enemies %d  %s", heap_used_kb(),
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 42, "tris %d  draws %d", gfx_tri_count(), gfx_draw_count());
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 54, "heap %d KB  enemies %d  %s", heap_used_kb(),
            world_enemies_alive(&world), STATE_NAME[state]);
 }
 
@@ -540,7 +549,7 @@ static void draw(void)
     fx_draw_world();
     render(false);
     if (state == GS_PLAY) fx_draw_2d();   // floating numbers belong to play, not to menus
-    if (state == GS_PLAY) hud_draw(&world);
+    if (state == GS_PLAY) { if (HUD) hud_draw(&world); }
     else if (state == GS_INVENTORY) ui_inventory_draw(&world);
     else if (state == GS_DEAD) ui_death_draw(&world, state_frames);
     else ui_victory_draw(&world, state_frames);
@@ -548,7 +557,7 @@ static void draw(void)
   // Saves happen on every kind of screen, so the notice is drawn here.
   if (savefile_indicator()) {
     int style = (frame_no / 8) & 1 ? ST_GREY : ST_WHITE;
-    if (state == GS_INVENTORY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, SAFE_B - 11, "Saving");
+    if (state == GS_INVENTORY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, SAFE_B - 12, "Saving");
     else gfx_text(FONT_SMALL, style, AL_LEFT, SAFE_X, SAFE_Y, "Saving");
   }
   if (show_perf) draw_perf();
@@ -560,7 +569,10 @@ static void draw(void)
 #if AUTOPLAY
 static void perf_frame(void)
 {
-  static float part_sum[PT_COUNT];
+  static float part_sum[PT_COUNT], rdp_sum[4];
+  GfxRdp r = gfx_rdp_counters();
+  rdp_sum[0] += rdp_ms(r.clock); rdp_sum[1] += rdp_ms(r.buf_busy);
+  rdp_sum[2] += rdp_ms(r.pipe_busy); rdp_sum[3] += rdp_ms(r.tmem_busy);
   for (int i = 0; i < PT_COUNT; i++) part_sum[i] += part_ms[i];
   perf_sum += frame_ms;
   perf_cpu_sum += cpu_ms;
@@ -571,13 +583,16 @@ static void perf_frame(void)
   int room = level_room_at(&world.level, world.player.pos, 0.0f);
   debugf("PERF fps=%.1f frame_ms_avg=%.2f frame_ms_max=%.2f tris=%d draws=%d enemies=%d heap_used_kb=%d "
          "room=%d state=%s cpu_ms_avg=%.2f sim_ms=%.2f scene_ms=%.2f render_ms=%.2f hud_ms=%.2f sound_ms=%.2f "
-         "wait_ms=%.2f texts=%d rects=%d\n",
+         "wait_ms=%.2f texts=%d rects=%d rdp_clock_ms=%.2f rdp_buf_ms=%.2f rdp_pipe_ms=%.2f rdp_tmem_ms=%.2f\n",
          (double)display_get_fps(), (double)(perf_sum / perf_frames), (double)perf_max, gfx_tri_count(),
          gfx_draw_count(), world_enemies_alive(&world), heap_used_kb(), room, STATE_NAME[state],
          (double)(perf_cpu_sum / perf_frames), (double)(part_sum[PT_SIM] / perf_frames),
          (double)(part_sum[PT_SCENE] / perf_frames), (double)(part_sum[PT_RENDER] / perf_frames),
          (double)(part_sum[PT_HUD] / perf_frames), (double)(part_sum[PT_SOUND] / perf_frames),
-         (double)(part_sum[PT_END] / perf_frames), gfx_text_count(), gfx_rect_count());
+         (double)(part_sum[PT_END] / perf_frames), gfx_text_count(), gfx_rect_count(),
+         (double)(rdp_sum[0] / perf_frames), (double)(rdp_sum[1] / perf_frames),
+         (double)(rdp_sum[2] / perf_frames), (double)(rdp_sum[3] / perf_frames));
+  for (int i = 0; i < 4; i++) rdp_sum[i] = 0;
   for (int i = 0; i < PT_COUNT; i++) part_sum[i] = 0;
   perf_sum = perf_max = perf_cpu_sum = 0;
   perf_frames = 0;
@@ -605,9 +620,10 @@ int main(void)
 
   heap_stats_t heap;
   sys_get_heap_stats(&heap);
-  debugf("BOOT ram_kb=%d expansion_pak=%d heap_total_kb=%d heap_used_kb=%d eeprom=%s autoplay=%d\n",
+  debugf("BOOT ram_kb=%d expansion_pak=%d heap_total_kb=%d heap_used_kb=%d eeprom=%s autoplay=%d "
+         "floor_fast=%d vi_dedither=%d level_lights=%d hud=%d\n",
          get_memory_size() / 1024, is_memory_expanded() ? 1 : 0, heap.total / 1024, heap.used / 1024,
-         savefile_type_name(), AUTOPLAY);
+         savefile_type_name(), AUTOPLAY, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
 
   open_title();
   uint64_t frame_start = get_ticks();

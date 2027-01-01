@@ -445,19 +445,23 @@ def build_prior():
     for sx in (-1, 1):
         eyes.box((sx * 0.072 - 0.032, 0.108, 0.200), (sx * 0.072 + 0.032, 0.156, 0.224), glow, skip='zXxYy')   # front face only
 
-    def arm():
+    # The crozier arm is far paler than the robe and thicker than its twin, so
+    # the staff reads as held and not as a pole standing beside him.
+    pale, pale_dk, ivory = rgb('b6e4cc'), rgb('74b49c'), rgb('f4f2d6')
+
+    def arm(col=robe, col_dk=robe_dk, cuff=stole):
         m = Mesh('cloth')
-        m.limb(0.44, 0.105, 0.130, robe, robe_dk, n=6)
-        m.loft([((0, -0.62, -0.03), (0.175, 0.175), stole),                     # hanging sleeve
-                ((0, -0.40, 0.0), (0.135, 0.135), robe_dk)], n=6, cap1=False)
+        m.limb(0.44, 0.105, 0.130, col, col_dk, n=6)
+        m.loft([((0, -0.62, -0.03), (0.175, 0.175), cuff),                      # hanging sleeve
+                ((0, -0.40, 0.0), (0.135, 0.135), col_dk)], n=6, cap1=False)
         return m
 
-    def forearm():
+    def forearm(thick=1.0, col=bone, col_dk=bone_dk):
         m = Mesh('bone')
-        m.limb(0.40, 0.046, 0.038, bone_dk, bone, n=4)
-        m.ellipsoid((0, -0.445, 0.0), (0.055, 0.065, 0.060), bone, bone_dk, n=5, m=2)
+        m.limb(0.40, 0.046 * thick, 0.038 * thick, col_dk, col, n=4)
+        m.ellipsoid((0, -0.445, 0.0), (0.055 * thick, 0.065 * thick, 0.060 * thick), col, col_dk, n=5, m=2)
         for k in (-1, 0, 1):
-            m.spike((k * 0.03, -0.49, 0.01), 0.13, 0.016, bone, rx=172, rz=k * 14, n=3)
+            m.spike((k * 0.03 * thick, -0.49, 0.01), 0.13, 0.016 * thick, col, rx=172, rz=k * 14, n=3)
         return m
 
     staff = Mesh('wood')
@@ -482,8 +486,8 @@ def build_prior():
         ('EYES', eyes, 'HEAD', (0, 0, 0)),
         ('ARM_L', arm(), 'TORSO', (-0.41, 0.47, 0)),
         ('FOREARM_L', forearm(), 'ARM_L', (0, -0.44, 0)),
-        ('ARM_R', arm(), 'TORSO', (0.41, 0.47, 0)),
-        ('FOREARM_R', forearm(), 'ARM_R', (0, -0.44, 0)),
+        ('ARM_R', arm(pale, pale_dk, ivory), 'TORSO', (0.41, 0.47, 0)),
+        ('FOREARM_R', forearm(1.5, ivory, pale), 'ARM_R', (0, -0.44, 0)),
         ('STAFF', staff, 'FOREARM_R', (0, -0.46, 0.03)),
         ('ORB', orb, 'STAFF', (0, 1.72, 0.10)),
     ], height=2.9, floor_shade=0.72)
@@ -537,28 +541,29 @@ def build_props():
     lid.quad((-0.56, 0.0, 0.0), (0.56, 0.0, 0.0), (0.56, 0.0, 0.72), (-0.56, 0.0, 0.72), wood_dk)
     reg('CHEST_LID', lid)
 
-    # One 2 m portcullis section of rusted iron. The camera only ever sees its
-    # +Z face (doors are turned 0 or 90 degrees), so backs are left out.
+    # One 2 m portcullis section of black iron. The camera only ever sees its
+    # +Z face (doors are turned 0 or 90 degrees), so backs are left out. Three
+    # heavy spear-headed bars with wide gaps, no capping beam: from above, a
+    # broad pale top read as a rail lying on the floor.
     gate = Mesh('metal', ao=0.6)
-    bar_iron, rust, stud = rgb('4e4446'), rgb('87502e'), rgb('b8a284')
-    for i in range(5):
-        x = -0.8 + i * 0.4
-        x0, x1, lo, hi = x - 0.065, x + 0.065, 0.22, 2.25
-        gate.poly([(x0, lo, 0.06), (x1, lo, 0.06), (x1, hi, 0.06), (x0, hi, 0.06)], rust,
-                  cols=[rust, rust, bar_iron, bar_iron])
+    iron_dk, iron_lit, tip = rgb('1c161a'), rgb('3a3036'), rgb('6a5a54')
+    for i in range(3):
+        x = (i - 1) * 2.0 / 3.0
+        x0, x1, lo, hi = x - 0.08, x + 0.08, 0.1, 2.15
+        gate.poly([(x0, lo, 0.08), (x1, lo, 0.08), (x1, hi, 0.08), (x0, hi, 0.08)], iron_dk,
+                  cols=[iron_dk, iron_dk, iron_lit, iron_lit])
         for ex, sx in ((x0, -1), (x1, 1)):
-            gate.poly_out([(ex, lo, -0.06), (ex, lo, 0.06), (ex, hi, 0.06), (ex, hi, -0.06)],
-                          (x, 1.0, 0.0), scale_col(bar_iron, 0.55))
-        gate.prism(4, 0.02, 0.22, 0.0, 0.09, rust, c0=(x, 0), c1=(x, 0), caps='', phase=math.pi / 4)
-    for y in (0.55, 1.35):
-        gate.box((-1.0, y - 0.07, -0.08), (1.0, y + 0.07, 0.09), scale_col(bar_iron, 0.85),
-                 top=rgb('7a6a62'), skip='zxX')
-    gate.box((-1.0, 2.18, -0.11), (1.0, 2.42, 0.11), rgb('3a3234'), top=rgb('8c7c70'), skip='zxX')
-    for y in (0.55, 1.35):
-        for i in range(5):
-            x = -0.8 + i * 0.4
-            gate.quad((x, y - 0.065, 0.095), (x + 0.065, y, 0.095), (x, y + 0.065, 0.095),
-                      (x - 0.065, y, 0.095), stud)
+            gate.poly_out([(ex, lo, -0.08), (ex, lo, 0.08), (ex, hi, 0.08), (ex, hi, -0.08)],
+                          (x, 1.0, 0.0), rgb('100c10') if sx < 0 else iron_lit)
+        gate.prism(4, hi, 2.55, 0.14, 0.0, tip, c0=(x, 0), c1=(x, 0), caps='', phase=math.pi / 4)
+    for y in (0.6, 1.7):
+        gate.box((-1.0, y - 0.07, -0.07), (1.0, y + 0.07, 0.1), iron_dk, top=iron_lit, skip='zxXy')
+    gate.box((-1.0, 0.0, -0.14), (1.0, 0.1, 0.16), rgb('140f12'), top=rgb('2a2226'), skip='zxXy')
+    for y in (0.6, 1.7):
+        for i in range(3):
+            x = (i - 1) * 2.0 / 3.0
+            gate.quad((x, y - 0.08, 0.11), (x + 0.08, y, 0.11), (x, y + 0.08, 0.11),
+                      (x - 0.08, y, 0.11), tip)
     reg('GATE', gate)
 
     sconce = Mesh(ao=0.8)                                                     # wall torch bracket, faces +Z
@@ -580,8 +585,9 @@ def build_props():
     reg('FLAME', flame)
 
     # Pickups.
+    # A round drop of heart's blood: pale where the light catches it, deep crimson below.
     orb = Mesh(emissive=True)
-    orb.octa((0, 0, 0), (0.2, 0.24, 0.2), rgb('d81e2c'), top=rgb('ff7a80'))
+    orb.ellipsoid((0, 0, 0), (0.15, 0.17, 0.15), rgb('ffc4b4'), rgb('b00c1c'), n=6, m=3)
     reg('ORB', orb)
 
     flask = Mesh(ao=0.8)
@@ -637,10 +643,6 @@ def build_props():
     spit.octa((0, 0, 0), (0.2, 0.2, 0.3), rgb('b8e040'), top=rgb('f0ffa0'))
     reg('SPIT', spit)
 
-    bolt = Mesh(emissive=True)
-    bolt.octa((0, 0, 0), (0.27, 0.27, 0.27), rgb('30d8b8'), top=rgb('c8fff0'))
-    bolt.octa((0, 0, 0), (0.12, 0.4, 0.12), rgb('e8fff8'))
-    reg('BOLT', bolt)
 
     lance = Mesh(emissive=True)                                               # flies along +Z
     hot, core = rgb('ff7a1e'), rgb('fff0b0')
@@ -810,43 +812,107 @@ def build_decals():
         return mesh
 
     # Area warning: a faint field, a bright rim just inside and a soft edge.
-    reg('DISC', bands(Mesh(emissive=True), [(0, 24), (0.70, 56), (0.92, 255), (1.0, 0)], n=20))
+    reg('DISC', bands(Mesh(emissive=True), [(0, 24), (0.70, 56), (0.92, 255), (1.0, 0)], n=16))
 
     soft = Mesh(emissive=True)                                                # opaque centre, clear rim
     for i in range(N):
         soft.poly([(0, 0, 0), ring_pt(i, 1), ring_pt(i + 1, 1)], W, alphas=[255, 0, 0])
     reg('DISC_SOFT', soft)
 
-    # A line of light with soft edges on both sides.
-    reg('RING', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=24))
+    spot = Mesh(emissive=True)                                                # the same in 8, for halos and trails
+    for i in range(8):
+        spot.poly([(0, 0, 0), ring_pt(i, 1.04, 8), ring_pt(i + 1, 1.04, 8)], W, alphas=[255, 0, 0])
+    reg('SPOT', spot)
 
-    def sector(half, mid):
-        """Melee warning pointing +Z, `half` degrees each way: the radial profile of
-        DISC, a lit line down both sides and a soft angular edge. `mid` is the
-        number of plain segments between the two sides."""
-        inner = half - 12
-        angs = ([-half, -half + 4] + [-inner + 2 * inner * i / mid for i in range(mid + 1)]
-                + [half - 4, half])
-        kind = [0, 2] + [1] * (mid + 1) + [2, 0]                  # edge, side line, field
-        stops = [(0, 22, 22), (0.74, 50, 165), (0.93, 255, 255), (1.0, 0, 0)]
-        mesh = Mesh(emissive=True)
+    # A line of light with soft edges on both sides; the small one is for rings
+    # under about a metre and a half.
+    reg('RING', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=18))
+    reg('RING_S', bands(Mesh(emissive=True), [(0.70, 0), (0.90, 255), (1.0, 0)], n=12))
 
-        def vert(j, s):
-            a, (r, field, side) = math.radians(angs[j]), stops[s]
-            return (math.sin(a) * r, 0.0, math.cos(a) * r), (0, field, side)[kind[j]]
+    def front_fill(mesh, n, a0, a1):
+        """A wind-up's growing fill: clear at the centre, rising to its own
+        bright leading edge."""
+        body = (255, 165, 150)
 
-        for j in range(len(angs) - 1):
-            for s in range(len(stops) - 1):
-                quad = [vert(j, s), vert(j, s + 1), vert(j + 1, s + 1)]
-                if stops[s][0] > 0:
-                    quad.append(vert(j + 1, s))
-                mesh.poly([p for p, _ in quad], W, alphas=[al for _, al in quad])
+        def pt(i, r):
+            a = a0 + (a1 - a0) * i / n
+            return (math.sin(a) * r, 0.0, math.cos(a) * r)
+        for i in range(n):
+            mesh.poly([pt(i, 0), pt(i, 0.93), pt(i + 1, 0.93)], W, cols=[body, W, W], alphas=[0, 255, 255])
+            mesh.poly([pt(i, 0.93), pt(i, 1.0), pt(i + 1, 1.0), pt(i + 1, 0.93)], W, alphas=[255, 0, 0, 255])
+        return mesh
+
+    reg('DISC_WAVE', front_fill(Mesh(emissive=True), 12, 0.0, 2 * math.pi))
+
+    def sector(half, segs, reach):
+        """Melee warning pointing +Z, `half` degrees each way: only an outline.
+        A rim just inside the reach with a clear feather past it, and a lit line
+        down both sides. `reach` (metres) sets the width of the side lines and
+        keeps the band of the long cleave from growing with it."""
+        inner = max(0.76, 1.0 - 0.8 / reach)
+        mesh = bands(Mesh(emissive=True), [(inner, 0), (0.955, 255), (1.0, 0)], n=segs,
+                     a0=math.radians(-half), a1=math.radians(half))
+        for s in (-1, 1):
+            a = math.radians(s * half)
+
+            def pt(r, inset):                     # `inset` metres in from the side
+                off = -s * inset / reach
+                return (math.sin(a) * r + math.cos(a) * off, 0.0, math.cos(a) * r - math.sin(a) * off)
+            for (x0, k0), (x1, k1) in (((0.0, 0), (0.09, 1)), ((0.09, 1), (0.24, 0))):
+                mesh.poly([pt(0.14, x0), pt(0.95, x0), pt(0.95, x1), pt(0.14, x1)], W,
+                          alphas=[60 * k0, 230 * k0, 230 * k1, 60 * k1])
         return mesh
 
     # The three melee arcs, matching the cosines the rules test against.
-    reg('CONE', sector(55, 3))           # husk strike
-    reg('CONE_BRUTE', sector(65, 4))     # brute swipe
-    reg('CONE_CLEAVE', sector(80, 5))    # the Prior's cleave
+    for name, half, segs, reach in (('', 55, 6, 2.9), ('_BRUTE', 65, 7, 3.1),     # husk strike, brute swipe
+                                    ('_CLEAVE', 80, 10, 5.15)):                   # the Prior's cleave
+        reg('CONE' + name, sector(half, segs, reach))
+        reg('CONE_FILL' + name, front_fill(Mesh(emissive=True), segs, math.radians(-half), math.radians(half)))
+
+    # Cinder Sweep's ring of fire: a white-hot inner rim burning out to red.
+    fire = Mesh(emissive=True)
+    stops = [(0.70, (255, 140, 40), 0), (0.79, (255, 238, 160), 255), (0.87, (255, 125, 25), 170),
+             (1.0, (200, 35, 5), 0)]
+    for (r0, c0, al0), (r1, c1, al1) in zip(stops, stops[1:]):
+        for i in range(18):
+            fire.poly([ring_pt(i, r0, 18), ring_pt(i, r1, 18), ring_pt(i + 1, r1, 18), ring_pt(i + 1, r0, 18)], W,
+                      cols=[c0, c1, c1, c0], alphas=[al0, al1, al1, al0])
+    reg('FIRE_RING', fire)
+
+    # A lick of flame: a flat, ragged, forked tongue that is turned to the camera,
+    # 1 tall, with a hot heart and see-through red edges.
+    lick = Mesh(emissive=True)
+
+    def tongue_of(pts, heart, core, edge, al_heart, al_edge):
+        for i in range(len(pts)):
+            p, q = pts[i], pts[(i + 1) % len(pts)]
+            lick.poly([(heart[0], heart[1], 0), (p[0], p[1], 0), (q[0], q[1], 0)], core,
+                      cols=[core, edge, edge], alphas=[al_heart, al_edge, al_edge])
+
+    tongue_of([(0.0, -0.02), (0.20, 0.08), (0.26, 0.25), (0.15, 0.44), (0.25, 0.70), (0.05, 0.60),
+               (0.07, 1.02), (-0.13, 0.72), (-0.14, 0.52), (-0.29, 0.38), (-0.22, 0.12)],
+              (0.0, 0.24), rgb('ffa828'), rgb('e0400a'), 250, 120)
+    tongue_of([(0.0, 0.05), (0.13, 0.18), (0.04, 0.35), (0.04, 0.58), (-0.11, 0.33), (-0.12, 0.17)],
+              (0.0, 0.18), rgb('fff6cc'), rgb('ffc040'), 255, 200)
+    reg('LICK', lick)
+
+    # The Prior's bolt, turned to the camera with +Z along its flight: a round
+    # core, white to teal to nothing, drawn out behind into a short tail.
+    bolt = Mesh(emissive=True)
+    white, teal = rgb('f4fffc'), rgb('38e8c4')
+
+    def bolt_pt(i, r, tail):
+        a = math.pi * i / 3
+        if i % 6 == 3:
+            return (0.0, 0.0, -tail)
+        return (math.sin(a) * r, 0.0, math.cos(a) * r)
+
+    for i in range(6):
+        i0, i1 = bolt_pt(i, 0.19, 0.50), bolt_pt(i + 1, 0.19, 0.50)
+        o0, o1 = bolt_pt(i, 0.40, 1.05), bolt_pt(i + 1, 0.40, 1.05)
+        bolt.poly([(0, 0, 0), i0, i1], white, cols=[white, teal, teal], alphas=[255, 245, 245])
+        bolt.poly([i0, o0, o1, i1], teal, alphas=[245, 0, 0, 245])
+    reg('BOLT', bolt)
 
     # Sword slash: a crescent covering 150 degrees. White-hot just inside its
     # outer edge, trailing to ember on the inside, brightest toward the leading end.
@@ -870,23 +936,28 @@ def build_decals():
             slash.poly([q[0] for q in quad], W, cols=[q[1] for q in quad], alphas=[q[2] for q in quad])
     reg('SLASH', slash)
 
-    # Floor strips: 1 wide, 1 long along +Z. `xs` is (x, alpha) across the strip
-    # and `zs` (z, alpha) along it.
-    def lane(name, xs, zs):
+    # Floor strips: 1 wide, 1 long along +Z. Each entry of `parts` is a run of
+    # (x, alpha, colour) across the strip; `zs` is (z, alpha) along it. Gaps
+    # between runs cost nothing.
+    def lane(name, parts, zs):
         strip = Mesh(emissive=True)
-        for (x0, al0), (x1, al1) in zip(xs, xs[1:]):
-            for (z0, k0), (z1, k1) in zip(zs, zs[1:]):
-                strip.poly([(x0, 0, z0), (x0, 0, z1), (x1, 0, z1), (x1, 0, z0)], W,
-                           alphas=[int(al0 * k0), int(al0 * k1), int(al1 * k1), int(al1 * k0)])
+        for xs in parts:
+            for (x0, al0, c0), (x1, al1, c1) in zip(xs, xs[1:]):
+                for (z0, k0), (z1, k1) in zip(zs, zs[1:]):
+                    strip.poly([(x0, 0, z0), (x0, 0, z1), (x1, 0, z1), (x1, 0, z0)], W, cols=[c0, c0, c1, c1],
+                               alphas=[int(al0 * k0), int(al0 * k1), int(al1 * k1), int(al1 * k0)])
         reg(name, strip)
 
-    far = [(0.0, 1.0), (0.75, 0.75), (1.0, 0.0)]                  # fades out at the far end
-    # Charge lane: soft sides, a bright line inside each and a faint middle.
-    lane('STRIP', [(-0.5, 0), (-0.40, 255), (-0.24, 70), (0.24, 70), (0.40, 255), (0.5, 0)], far)
-    # Aim line: one soft-sided thread.
-    lane('LINE', [(-0.5, 0), (0.0, 255), (0.5, 0)], far)
-    # The part that grows with a wind-up: brightest at its advancing front.
-    lane('FILL', [(-0.5, 0), (-0.34, 255), (0.34, 255), (0.5, 0)], [(0.0, 0.25), (0.90, 1.0), (1.0, 0.0)])
+    both_ends = [(0.0, 0.0), (0.10, 1.0), (0.75, 0.8), (1.0, 0.0)]
+    # Charge lane: two soft rails and nothing between them but the growing fill.
+    lane('STRIP', [[(-0.5, 0, W), (-0.40, 255, W), (-0.22, 0, W)], [(0.22, 0, W), (0.40, 255, W), (0.5, 0, W)]],
+         both_ends)
+    # Aim line: a bright core with soft, redder sides.
+    side = (255, 120, 90)
+    lane('LINE', [[(-0.5, 0, side), (0.0, 255, W), (0.5, 0, side)]], both_ends)
+    # The part that grows with a wind-up: the rails' cross-section filled in,
+    # brightest at its advancing front.
+    lane('FILL', [[(-0.5, 0, W), (-0.40, 255, W), (0.40, 255, W), (0.5, 0, W)]], [(0.0, 0.0), (0.85, 1.0), (1.0, 0.0)])
 
     # Light shaft (loot, portal, level-up): two crossed upright planes, soft at
     # the sides and fading toward the top.

@@ -91,6 +91,10 @@ room, the menus, the fights, the boss) to `shots/mylabel/`. Because the run is
 the same every time, `scripts/shots.sh --compare before after` pairs two sets
 picture by picture. It is how visual changes are checked.
 
+`scripts/shots.sh --motion mylabel` plays the same run and writes eight
+consecutive frames of each of 22 moves (attacks, dodges, deaths, the boss's
+rise) as one strip per move, for judging animation and effect timing.
+
 ## Documents
 
 | File | Contents |
