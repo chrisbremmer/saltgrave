@@ -62,6 +62,37 @@ static uint64_t render_ticks, render_end_ticks;
 static float perf_sum, perf_max, perf_cpu_sum;
 static int perf_frames;
 static uint64_t perf_since;
+
+// Triangles per frame over a whole run. The budget in docs/ART_BIBLE.md is a
+// typical figure and a peak, so the log carries the distribution, not a sample.
+#define TRI_BUCKET 250
+static uint16_t tri_hist[48];
+static int tri_frames, tri_max, tri_over;
+static uint32_t tri_sum;
+
+static void tris_frame(int tris)
+{
+  int b = tris / TRI_BUCKET;
+  tri_hist[b < 47 ? b : 47]++;
+  tri_frames++;
+  tri_sum += tris;
+  if (tris > tri_max) tri_max = tris;
+  if (tris > 6500) tri_over++;
+}
+
+static void tris_report(void)
+{
+  int seen = 0, p95 = 0;
+  for (int b = 0; b < 48 && tri_frames; b++) {
+    seen += tri_hist[b];
+    if (seen * 20 >= tri_frames * 19) { p95 = (b + 1) * TRI_BUCKET; break; }
+  }
+  debugf("TRIS frames=%d mean=%d p95_below=%d max=%d over_6500=%d\n", tri_frames,
+         tri_frames ? (int)(tri_sum / tri_frames) : 0, p95, tri_max, tri_over);
+  memset(tri_hist, 0, sizeof tri_hist);
+  tri_frames = tri_max = tri_over = 0;
+  tri_sum = 0;
+}
 #endif
 
 #if AUTOPLAY
@@ -305,6 +336,9 @@ static void end_run(GameState screen)
   debugf("%s depth=%d level=%d kills=%lu ticks=%lu damage_taken=%lu\n",
          screen == GS_DEAD ? "DEATH" : "VICTORY", world.depth, world.player.level,
          (unsigned long)world.kills, (unsigned long)world.tick, (unsigned long)world.damage_taken);
+#if AUTOPLAY
+  tris_report();
+#endif
   save_profile();
   set_state(screen);
 }
@@ -578,6 +612,7 @@ static void perf_frame(void)
   perf_cpu_sum += cpu_ms;
   perf_max = fmaxf(perf_max, frame_ms);
   perf_frames++;
+  if (state == GS_PLAY) tris_frame(gfx_tri_count());
   uint64_t now = get_ticks();
   if (TICKS_TO_US(now - perf_since) < PERF_LOG_SECONDS * 1000000ull) return;
   int room = level_room_at(&world.level, world.player.pos, 0.0f);

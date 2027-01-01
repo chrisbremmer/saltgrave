@@ -70,13 +70,13 @@ unknown until someone plays it.
 | Frame rate | 30.0 fps in all 51 five-second samples of a 4 MB run (first run, depth 0). The previous build dipped to 27 in a depth 2 run, which this run did not reach, so the two are not like for like |
 | Where the frame goes (4 MB run, averages) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
 | 2D calls per frame | About 11 texts and 61 rectangles in play, up to 141 rectangles (inventory) |
-| Triangles per frame | Over the fixed capture run, counted with the new level culling alone: mean 3,614, 95th percentile 5,421, highest 7,458; frames over the 6,500 budget fell from 47 to 22. The effects changes merged afterwards remove more and have not been recounted |
+| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,400, 95% of frames below 5,250, highest 5,725, none over the 6,500 budget |
 | Level mesh | 6,880 triangles, built in about 0.5 to 0.6 s |
 | Enemies alive at once | Up to 7 |
 | Worst single frame | About 0.6 s when a new run builds its level (it was 1.3 s) |
 
-The art bible's budget is 4,500 triangles typical and 6,500 peak. The peak is
-still exceeded in some frames of the largest fights.
+The art bible's budget is 4,500 triangles typical and 6,500 peak. The fixed
+run now stays inside both; a deeper run with more enemies has not been counted.
 
 The 2D overlay is now recorded and handed to the graphics processor in one
 piece, so the CPU no longer waits while drawing the HUD. In the emulator the
@@ -94,7 +94,6 @@ switches exist for A/B runs on hardware: `FLOOR_FAST` (0, 1, 2), `VI_DEDITHER`,
 
 - The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly" (about 70% in quiet rooms, half in combat), and it judged the pass before this one.
 - Animation and effects have been judged from eight-frame strips (`scripts/shots.sh --motion`), not yet by a person playing.
-- Some frames of the biggest fights still exceed the 6,500-triangle budget (22 frames of the fixed run, highest 7,458, counted before the cheaper effects were merged).
 - A hitch of about 0.6 s when a run starts. Sound is fed during it, which has not been listened to.
 - The level is drawn with full anti-aliasing to avoid ragged floor joints; its cost on hardware is unknown. Floors skip the Z compare to win some of it back.
 - Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
