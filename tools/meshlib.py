@@ -18,6 +18,12 @@ MAX_BATCH = 70        # Tiny3D vertex cache size
 # tiles that are multiplied by the vertex colour.
 TEXTURES = ['plain', 'cloth', 'metal', 'leather', 'flesh', 'scale', 'bone', 'wood', 'stone']
 
+# Authored character art, one sheet per character: greyscale like the tiles
+# above, but painted for specific faces of one model (a face, a stole, armour
+# plates) and addressed with explicit UVs. Painted in tools/art_<owner>.py.
+ART_TEXTURES = ['hero_art', 'husk_art', 'spit_art', 'brute_art', 'prior_art']
+TEXTURES += ART_TEXTURES
+
 
 def rgb(hexstr):
     hexstr = hexstr.lstrip('#')

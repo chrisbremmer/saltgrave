@@ -15,6 +15,8 @@ import struct
 import sys
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 
 # ---- PNG writing ------------------------------------------------------------
 
@@ -539,6 +541,28 @@ def tex_details(out_dir):
     # Stone for props: speckled and chipped.
     save('stone', lambda x, y, a, b, r:
          208 + (a - 0.5) * 60 + (b - 0.5) * 34 + (-48 if r.random() < 0.04 else 0), 9)
+
+
+def tex_art(out_dir):
+    """Authored character sheets (meshlib.ART_TEXTURES). Each tools/art_*.py
+    module lists SHEETS = {name: (width, height, fn)}; fn(x, y) returns the
+    grey level 0..255 of one texel. Sheets are converted to I4 (16 levels)
+    and must fit the 4 KB texture memory: at most 64x64."""
+    import art_foes
+    import art_hero
+    import art_prior
+    import meshlib
+    sheets = {}
+    for mod in (art_hero, art_foes, art_prior):
+        sheets.update(mod.SHEETS)
+    for name in meshlib.ART_TEXTURES:
+        w, h, fn = sheets[name]
+        assert w in (16, 32, 64) and h in (16, 32, 64), name
+        g = Grey(w, h, 0)
+        for y in range(h):
+            for x in range(w):
+                g.set(x, y, fn(x, y))
+        g.save(os.path.join(out_dir, 'tx_%s.png' % name))
 
 
 # ---- Icons --------------------------------------------------------------------
@@ -1248,6 +1272,7 @@ def main():
     tex_water(os.path.join(out, 'water.png'))
     tex_seal(os.path.join(out, 'seal.png'))
     tex_details(out)
+    tex_art(out)
     for name, rows in ICONS.items():
         write_icon(os.path.join(out, name + '.png'), rows)
     for name in ('icon_weapon', 'icon_armor', 'icon_charm'):     # inventory detail panel

@@ -96,7 +96,7 @@ $(GEN)/meshes.c: tools/gen_meshes.py tools/meshlib.py
 
 $(GEN)/meshes.h: $(GEN)/meshes.c
 
-$(ASSETS)/.textures: tools/gen_textures.py
+$(ASSETS)/.textures: tools/gen_textures.py tools/meshlib.py $(wildcard tools/art_*.py)
 	@mkdir -p $(ASSETS)
 	python3 tools/gen_textures.py $(ASSETS)
 	@touch $@
