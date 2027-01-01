@@ -109,7 +109,7 @@ static bool legendary_shown;
 #define SHOT_SEED 0x5A17u
 #define TOUR_FRAMES 6              // frames spent on each stop of the room tour
 #define SHOT_EVERY 200             // ticks between gameplay shots
-#define MOTION (SHOTS == 2)        // dump bursts of consecutive frames instead of the tour
+#define MOTION (SHOTS == 2)        // dump bursts of frames, a few ticks apart, instead of the tour
 static char shot_name[40];
 static bool shot_pending, shots_done, inv_shot_done, boss_shot_done;
 static int shot_no, shot_run, boss_ticks;

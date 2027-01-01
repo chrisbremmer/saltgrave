@@ -3,7 +3,7 @@
 #
 #   scripts/shots.sh [label]     -> shots/<label>/NN-name.png, sheet-N.png, index.txt
 #   scripts/shots.sh --motion [label]
-#                                -> shots/<label>/motion-<move>.png: eight consecutive frames
+#                                -> shots/<label>/motion-<move>.png: eight frames sampled every few ticks
 #                                   of each move, to judge animation and effect timing
 #   scripts/shots.sh --compare before after
 #                                -> shots/before-vs-after/compare-N.png

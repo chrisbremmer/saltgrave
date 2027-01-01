@@ -22,7 +22,7 @@ in the ares emulator.
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
-| `scripts/shots.sh --motion LABEL` | Eight consecutive frames of each move (21 strips) into `shots/LABEL/`, for judging animation and effect timing (4 minutes) |
+| `scripts/shots.sh --motion LABEL` | Eight frames of each move, sampled every 1 to 8 ticks (22 strips) into `shots/LABEL/`, for judging animation and effect timing (4 minutes) |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
 | `python3 tools/preview.py OUT.png [RIG...]` | Software render of the character rigs (needs Pillow) |
