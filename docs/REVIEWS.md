@@ -3,10 +3,95 @@
 Findings from the three reviewer agents, newest review first. Each finding is
 marked with what was done about it.
 
+## Review 7 (2027-01-01, frame sets `pass18` and `motion6`: two art critics and a code reviewer)
+
+All three judged the merge of art pass 6 (seven writers: hero, lesser enemies,
+the Prior, effects, level and light, HUD, capture harness) before it was
+committed. There was no hardware review this round. The integrator then made
+the fixes marked below and captured `pass19` and `motion7`; no critic has seen
+those two sets, so "changed" means the integrator compared the pictures.
+
+Scores. Stills: quiet rooms 75% (was 73), combat 65% (was 61), menus 81%
+(unchanged). Motion: about 60% (was 55); of 34 strips, 7 good, 15 acceptable,
+12 weak, none broken. Both verdicts are still "partly". The stills critic's
+largest remaining gap is character shape from the game camera.
+
+### Art critic, stills
+
+| # | Finding | Status |
+| --- | --- | --- |
+| S1 | The hero's cape is a stiff rectangular board with a flat flame blot; it stands up or out like a placard and hides his outline. Worse than `pass16` as a silhouette (13, 14, 16, 19, 30, 34, 42, 44, 47) | Open |
+| S2 | The Prior has no readable form off the front view: the mitre is a blank grey card, the eyes and stole vanish (43 to 48) | Open |
+| S3 | Spitter aim lines are too loud: thick beams with a white core that read as lasers (27, 34) | Changed: width about two thirds, dimmer until locked (`pass19` 27, 34). Not re-judged |
+| S4 | The charge lane is the right colour and one shape but near the limit: bright rails, and the red hero is lost on the fill (32, 36) | Changed: fill and rails lowered (`pass19` 32, 36). Not re-judged |
+| S5 | The cleave fill is an orange-brown smear that does not match its sector (39) | Open. Only its strength was lowered |
+| S6 | The faded HUD reads as mud: numbers survive, bars and icons do not, and faded skill tiles vanish (13, 28, 32, 44, 46). The doubled marks in 13 are a damage number under the faded plate | Open |
+| S7 | Lowered wall tops are the brightest large shape; in 28 a light wall stands over a black floor (16, 28, 38) | Changed: caps about a third darker (`pass19` 16). The reliquary floor is open |
+| S8 | The XP label is a few pixels tall and the lavender bar is a colour used nowhere else | Open |
+| S9 | Room 1's centre inlay lost its ornament: four blank grey slabs under a white spot (01, 02, 13) | Open |
+| S10 | The brute's cream face is a near-white egg with no planes (27, 35 to 37) | Open |
+| S11 | Flat unshaded kerb pieces at pool corners look like loose paper wedges (07, 08, 30, 35) | Removed (also K4). The pool is a plain rectangle again |
+
+Keep: the single red charge lane with chevrons; the Prior's front view; the
+quieter floor joints in rooms 1 to 4; pale husks with dark wraps; the warm
+Ossuary and its bone niches; upright column stumps; the drawn skill icons and
+framed boss bar; the vitals plate's position; the menus, the seal floor and the
+teal brazier room.
+
+### Art critic, motion
+
+| # | Finding | Status |
+| --- | --- | --- |
+| N1 | The Prior's fold at the waist reads as a hinged lid: the hem stays an upright cone while shoulders and mitre lie flat on it (`boss-summon` 5 to 8, `boss-volley`, `boss-slam-contact` 7 to 12). Worse than the stiff but whole figure | Open |
+| N2 | Warnings flood the frame with saturated red and a hard bright rim; the red hero nearly disappears on the fill | Changed: fills and rims lowered, full strength only in the last ticks (`motion7`). Not re-judged |
+| N3 | The husk's lunge reads as crawling or bowing, and on the death screen a husk lies across the fallen hero (`husk-strike-contact` 7 to 12, `hero-die`) | Partly: living enemies now straighten up a moment after he falls (`motion7` `hero-die`). The lunge pose is open |
+| N4 | The hero's hurt reel reads as a dive into the attacker (`hero-hurt` 1 to 4) | Open |
+| N5 | Strikes stop dead on the contact pose for six ticks or more; the second cut lost its follow-through | Open |
+| N6 | The brute's head is a flat pale disc that reads as a separate mask, and he snaps from head-down to upright in one tick | Open |
+| N7 | The HUD still hides key moments from new places: the boss bar over the kneeling Prior, skill icons over the brute, the plate over crozier and mitre in the volley | Open |
+| N8 | The lance leaves from the wrong place and is a hard flat diamond: the glow gathers on the raised hand, then a wedge appears low on the sword side | Open |
+| N9 | The spitter flips to another pose for one tick before it fires, and the muzzle burst floats clear of the mouth | Open |
+
+Keep: the charge clear of the vitals plate; the Prior's colour areas and his
+rise; the camera holding his whole height; the slam wind-up; arcs and rings on
+the contact tick; Cinder Sweep; the spitter's aim, swelling sac and muzzle
+burst; the enemy spawn; the casting glow on the raised hand; the brute falling
+away with dust; the dodge ending in guard.
+
+It could not judge: wading (`enemy-wade` is mostly a husk being hit under two
+warnings); the brute's and spitter's hit reactions, which have no strip of
+their own; the moment of impact in `brute-charge-contact`. Whether held
+contact poses feel like hit pause or a stall, whether warnings leave time to
+dodge and whether the boss camera disorients all need a person with a
+controller.
+
+### Code reviewer
+
+No crash or rules violation in the game. `src/game` and the tests are
+unchanged and nothing in the new presentation code writes to the world. It
+built and ran nothing.
+
+| # | Finding | Status |
+| --- | --- | --- |
+| K1 | Medium, capture builds only. A contact strip dropped on its landing tick freed its ring while frames queued from it were still to be written, and could replace a good strip with a partial one | Fixed: the landing frame is judged before anything is queued |
+| K2 | The charge lane ends at the brute's travel distance, but the rules hit within its reach of where it stops | Fixed: the lane runs the hit radius further, or to a wall |
+| K3 | Landing dust is centred on the rules position while the corpse can be drawn aside | Fixed: `scene_enemy_at()` |
+| K4 | Paving slabs are laid over pool corners the rules still treat as water, so a figure wades through a solid-looking slab | Removed with S11 |
+| K5 | Damage numbers assume the health bar sits 10 px over the crown; the HUD now hangs it lower on a husk, so the number floats detached | Open |
+
+It could not verify: the level's vertex allocation at its worst seed with the
+added geometry; whether the per-pass draw and material pools ever drop a draw
+now that husks and spitters have more parts; whether the RSP timer's interrupt
+handler runs after the SDK's own; 4 MB headroom in the motion capture build;
+whether culling pops a corpse drawn aside at the screen edge.
+
 ## Review 6 (2026-12-31, frame sets `pass16` and `motion5`: two art critics, hardware reviewer, code reviewer)
 
-All four judged commit `3831eef` (art pass 5). The Status column is filled in
-when art pass 6 is merged; until then every row is open.
+All four judged commit `3831eef` (art pass 5). The Status column was filled in
+when art pass 6 was merged. Art rows carry the verdict of the two critics of
+Review 7, who judged the merged pass in `pass18` and `motion6`. Hardware and
+code rows are the Review 7 code reviewer's reading of the merged tree. Nothing
+here was checked on hardware.
 
 Both art critics were asked whether more rounds of this kind will close the
 gap. Both said no:
@@ -36,16 +121,16 @@ the slate floor).
 
 | # | Finding | Status |
 | --- | --- | --- |
-| A1 | Fighters sit on a floor of similar value and more busyness: near-black joints across most of the screen (17, 19, 22, 36, 44, 46 to 48). Its pick for the largest single gain in combat | STATUS6-A1 |
-| A2 | Danger marks are the hero's orange, and the charge lane reads as two separate beams (36, 39). The previous critic asked for orange edges; the art bible says danger is red-orange, so the bible wins | STATUS6-A2 |
-| A3 | The Prior is a dark teal cone with no face or front; his head leaves the screen on arrival (39, 43, 46 to 48). The gold stole is too little to register | STATUS6-A3 |
-| A4 | Combat text overlaps text, bars and faces (28, 37, 40, 42, 50); a stray health bar floats under the depth label (17) | STATUS6-A4 |
-| A5 | Column stumps read as floor hatches and lowered camera-side walls as blank boxes (07, 16, 29 to 33, 37, 38) | STATUS6-A5 |
-| A6 | Slash arcs, flames and pickup glints are hard flat shapes that hide figures (15, 18, 33, 37, 47, 50) | STATUS6-A6 |
-| A7 | Quiet rooms have no lit focal point, the Ossuary target scene included (01, 02, 04, 06, 08) | STATUS6-A7 |
-| A8 | Waders and water are muddy, and floor rings mean too many things (32, 36) | STATUS6-A8 |
-| A9 | The boss bar lost its frame and the skill buttons look unfinished beside the vitals plate (36, 39 to 48) | STATUS6-A9 |
-| A10 | The spitter's corpse is a flat blob and the brute an unreadable lump from behind (22, 23, 26, 32) | STATUS6-A10 |
+| A1 | Fighters sit on a floor of similar value and more busyness: near-black joints across most of the screen (17, 19, 22, 36, 44, 46 to 48). Its pick for the largest single gain in combat | Partly (critic, `pass18`). Joints and scratches are calmer in rooms 1 to 4 (17, 19, 22). The reliquary floor is near black (28), the boss's outer floor is still a dark grid (41 to 48), and the tile fields now repeat (07, 19, 33) |
+| A2 | Danger marks are the hero's orange, and the charge lane reads as two separate beams (36, 39). The previous critic asked for orange edges; the art bible says danger is red-orange, so the bible wins | Fixed (critic): one red lane with chevrons, red aim lines and cleave edge. The critic then found them too loud; see Review 7, S3 to S5 |
+| A3 | The Prior is a dark teal cone with no face or front; his head leaves the screen on arrival (39, 43, 46 to 48). The gold stole is too little to register | Partly (critic). The front view is a large gain (39, 40: mitre, eyes, mantle, stole, head on screen). From the side or back he has no face or front (43, 45 to 48) |
+| A4 | Combat text overlaps text, bars and faces (28, 37, 40, 42, 50); a stray health bar floats under the depth label (17) | Partly (critic). The stray bar is gone and 28 and 40 are cleaner. Numbers still print on the vitals plate (33, 44) and on the hero (40, 43, 50) |
+| A5 | Column stumps read as floor hatches and lowered camera-side walls as blank boxes (07, 16, 29 to 33, 37, 38) | Partly (critic). Stumps stand up (07, 37) but have flat untextured tops (18, 30); lowered walls are capped but still blank boxes (16, 28, 38) |
+| A6 | Slash arcs, flames and pickup glints are hard flat shapes that hide figures (15, 18, 33, 37, 47, 50) | Partly (critic). Glints are softer (15, 33). The flat orange wedges are unchanged (37, 47, 50) and the slash is a hard beige crescent (32, 34) |
+| A7 | Quiet rooms have no lit focal point, the Ossuary target scene included (01, 02, 04, 06, 08) | Partly (critic). The Ossuary corner is better (03). Room 1 lights a blank grey inlay (01, 02), 04 an empty one, the chest in 06 is dim, 08 is unchanged |
+| A8 | Waders and water are muddy, and floor rings mean too many things (32, 36) | Partly (critic). Waders read mostly by the red lane behind them (36); the water is the same slab, and floor rings still mean many things |
+| A9 | The boss bar lost its frame and the skill buttons look unfinished beside the vitals plate (36, 39 to 48) | Fixed (critic): framed boss bar, drawn skill icons. Left over: the name prints over the fill, and in phase two the left diamond is eaten by the fill edge |
+| A10 | The spitter's corpse is a flat blob and the brute an unreadable lump from behind (22, 23, 26, 32) | Partly (critic). The spitter's corpse keeps its shell, spikes and eyes but looks like a live spitter (23, 26). The brute from behind is still a spiked lump with a white knob (22, 27, 36) |
 
 Regressions it named: warnings went from red to thin orange; column stumps
 cost the rooms their vertical structure; the boss bar lost its frame; the
@@ -67,16 +152,16 @@ only partly (claimed fixed: the sword windmills on leaving the dodge).
 
 | # | Finding | Status |
 | --- | --- | --- |
-| M1 | The vitals plate hides an enemy's whole charge (brute-charge 1 to 7) | STATUS6-M1 |
-| M2 | The husk's wind-up reads as waving and its strike has no snap | STATUS6-M2 |
-| M3 | Deaths: the brute falls into the hero, the spitter's corpse is a dark blob, nothing lands with dust | STATUS6-M3 |
-| M4 | Boss strikes: weak wind-up silhouette, then a frozen contact pose; the slam's crozier lies level | STATUS6-M4 |
-| M5 | The Prior's rise, slam lift and death leave the screen | STATUS6-M5 |
-| M6 | The hero's slash arc appears two ticks before the blade arrives | STATUS6-M6 |
-| M7 | The finisher's blade is invisible at contact | STATUS6-M7 |
-| M8 | Brute and spitter hit reactions, and the spitter's shot, cannot be seen | STATUS6-M8 |
-| M9 | The sword windmills on leaving the dodge, and the dash has little streak | STATUS6-M9 |
-| M10 | Damage and heal numbers cover the Prior's face and poses | STATUS6-M10 |
+| M1 | The vitals plate hides an enemy's whole charge (brute-charge 1 to 7) | Fixed (critic, `motion6`): the charge can be followed. The strip now shows a charge on open floor, and the plate also fades when a body is under it |
+| M2 | The husk's wind-up reads as waving and its strike has no snap | Partly (critic). The waving is gone and the strike has a drop on the hit tick; there is no readable rear-back, and the held lunge reads as a bow |
+| M3 | Deaths: the brute falls into the hero, the spitter's corpse is a dark blob, nothing lands with dust | Partly (critic). The brute falls away from the hero and dust lands. The spitter's corpse is an intact ball: not fixed |
+| M4 | Boss strikes: weak wind-up silhouette, then a frozen contact pose; the slam's crozier lies level | Partly (critic). The slam wind-up is much better and the crozier no longer lies level. The cleave wind-up is still an arm out with a level stick, and both contacts are one frozen bend |
+| M5 | The Prior's rise, slam lift and death leave the screen | Fixed (critic): mitre and crozier stay on screen through the rise, the slam lift and the death |
+| M6 | The hero's slash arc appears two ticks before the blade arrives | Fixed (critic): the arc starts on the contact tick. Cut 1's arc is now very faint |
+| M7 | The finisher's blade is invisible at contact | Partly (critic). The blade can be found at contact, but blade, arc and victim do not agree and it does not read as a finisher |
+| M8 | Brute and spitter hit reactions, and the spitter's shot, cannot be seen | Partly (critic). The spitter's shot shows (sac swell, muzzle burst). The brute's hit reaction is still a flash with no change of pose; the spitter's has no clear strip |
+| M9 | The sword windmills on leaving the dodge, and the dash has little streak | Partly (critic). The sword returns to guard with one quick flip; the streak is two hairlines |
+| M10 | Damage and heal numbers cover the Prior's face and poses | Partly (critic). The Prior's face is mostly clear. Numbers still sit on the hero's torso and on the mitre (`boss-die` 6 and 7) |
 
 It also asked for capture fixes before the next review: the brute's charge on
 open floor clear of the HUD, the brute's swipe and the enemy spawn without
@@ -90,16 +175,16 @@ uncertain; boss phase two is the doubtful case. H2 to H6, H8 to H10 of Review
 
 | # | Finding | Status |
 | --- | --- | --- |
-| H1 | The benchmark can report "30 fps holds" for a run below 30: late is counted at 41.7 ms, work holds no RSP time, and the worst window is ranked by work. Count late above about 34.5 ms, show the worst period per place, rank by period | STATUS6-H1 |
-| H2 | The held page is drawn on every measured frame (an opaque quarter of the screen and six strings) and is part of every figure | STATUS6-H2 |
-| H3 | `cpu`, `rdr` and `work` do not separate CPU from RSP, so the reading rules in `docs/MISTER.md` mislead; compare runs by period | STATUS6-H3 |
-| H4 | Every level chunk is lit per vertex by every dynamic light (up to four point lights in boss phase two): its estimate is about 7 ms of RSP time, not measured | STATUS6-H4 |
-| H5 | The vitals plate is about 53 rectangles; bake the static part into one sprite | STATUS6-H5 |
-| H6 | The summon warning's wave disc is the largest blended item in the worst frame | STATUS6-H6 |
-| H7 | The boss phase flash is a full-screen blend for about six frames | STATUS6-H7 |
-| H8 | Cinder Sweep draws two near-identical large rings on top of each other | STATUS6-H8 |
-| H9 | The inventory and end screens blend the whole screen over the 3D scene (a sluggish menu at worst) | STATUS6-H9 |
-| H10 | Fourteen bolt floor trails during a volley; eight is enough | STATUS6-H10 |
+| H1 | The benchmark can report "30 fps holds" for a run below 30: late is counted at 41.7 ms, work holds no RSP time, and the worst window is ranked by work. Count late above about 34.5 ms, show the worst period per place, rank by period | Fixed in code (code reviewer): late above 34.5 ms, worst period per place, ranked by period. Not run on hardware |
+| H2 | The held page is drawn on every measured frame (an opaque quarter of the screen and six strings) and is part of every figure | Fixed in code: one short line unless L is held; the summary warns if a page was drawn |
+| H3 | `cpu`, `rdr` and `work` do not separate CPU from RSP, so the reading rules in `docs/MISTER.md` mislead; compare runs by period | Fixed as an upper bound: an RSP figure per place, and `docs/MISTER.md` reads by period. Unproven on hardware |
+| H4 | Every level chunk is lit per vertex by every dynamic light (up to four point lights in boss phase two): its estimate is about 7 ms of RSP time, not measured | Not done. Every light is still set for the whole level pass |
+| H5 | The vitals plate is about 53 rectangles; bake the static part into one sprite | Fixed. The plate is one sprite; median rectangles per play frame fell from 78.5 to 24 (ares count) |
+| H6 | The summon warning's wave disc is the largest blended item in the worst frame | Fixed. The summon warning is a ring and three spots |
+| H7 | The boss phase flash is a full-screen blend for about six frames | Fixed. Three frames |
+| H8 | Cinder Sweep draws two near-identical large rings on top of each other | Partly. The leading ring lasts 5 ticks but still overlaps the fire ring for about 4 |
+| H9 | The inventory and end screens blend the whole screen over the 3D scene (a sluggish menu at worst) | Not done. No writer was given it |
+| H10 | Fourteen bolt floor trails during a volley; eight is enough | Fixed. Eight trails |
 
 Triangle headroom by its count: about 660 under the 6,500 peak. About 200
 more on the hero is safe; none on husks or spitters, which multiply.
@@ -110,17 +195,17 @@ No rule changes and no crash found. One medium defect and ten low ones.
 
 | # | Finding | Status |
 | --- | --- | --- |
-| C1 | Medium. The hero's eased facing is never wrapped: after about one and a half turns in one direction he spins a full circle | STATUS6-C1 |
-| C2 | The lance's hand glow sits about 0.7 m from the hand in the new wind-up pose | STATUS6-C2 |
-| C3 | Flames and foam rings stay behind when an enemy is drawn aside from the dead hero | STATUS6-C3 |
-| C4 | Hit and slam squashes are timed in rule ticks, which stop on the death screen: a squashed boss stays squashed | STATUS6-C4 |
-| C5 | The charge lane is too narrow by the file's own convention (the hero's centre inside the outline is hit): the hit spans 2.8 m for a normal brute, the lane 1.9 m. The integrator's note in `CLAUDE.md` was wrong | STATUS6-C5 |
-| C6 | The charge lane ends 1 m past the hero (7 m at most) but the charge runs about 8.8 m or to a wall | STATUS6-C6 |
-| C7 | `lane_len` is not reset between runs or when a slot is reused | STATUS6-C7 |
-| C8 | The death and victory prompts appear at frame 61 to 63 but input is locked until frame 90 | STATUS6-C8 |
-| C9 | The dust burst at the hero's death is never drawn: particles are only drawn in play | STATUS6-C9 |
-| C10 | "Saving" can print over a top-right banner | STATUS6-C10 |
-| C11 | Motion capture keeps a cancelled strip's buffer (about 300 KB each, capture builds only) | STATUS6-C11 |
+| C1 | Medium. The hero's eased facing is never wrapped: after about one and a half turns in one direction he spins a full circle | Fixed by reasoning (wrapped with `remainderf`). Not seen in a capture |
+| C2 | The lance's hand glow sits about 0.7 m from the hand in the new wind-up pose | Fixed in code. The motion critic then found the lance itself leaves from the wrong place; see Review 7, N8 |
+| C3 | Flames and foam rings stay behind when an enemy is drawn aside from the dead hero | Fixed by the integrator: `enemy_drawn_at()` places the body, its shadow, flames and wake |
+| C4 | Hit and slam squashes are timed in rule ticks, which stop on the death screen: a squashed boss stays squashed | Fixed by code reading: the ages keep counting when the run is over. Not captured |
+| C5 | The charge lane is too narrow by the file's own convention (the hero's centre inside the outline is hit): the hit spans 2.8 m for a normal brute, the lane 1.9 m. The integrator's note in `CLAUDE.md` was wrong | Fixed. 2 x (enemy radius + player radius + 0.15) |
+| C6 | The charge lane ends 1 m past the hero (7 m at most) but the charge runs about 8.8 m or to a wall | Fixed. The lane runs the simulated charge to a wall, plus the hit radius past its end (added by the integrator after Review 7, K2) |
+| C7 | `lane_len` is not reset between runs or when a slot is reused | Fixed. Cleared whenever the enemy is not winding up |
+| C8 | The death and victory prompts appear at frame 61 to 63 but input is locked until frame 90 | Fixed. One constant in `ui.h` |
+| C9 | The dust burst at the hero's death is never drawn: particles are only drawn in play | Fixed. The death dust is drawn as meshes, and particles are drawn on the end screens |
+| C10 | "Saving" can print over a top-right banner | Fixed in code (`hud_notice_y()`). No capture showed a top-right banner |
+| C11 | Motion capture keeps a cancelled strip's buffer (about 300 KB each, capture builds only) | Fixed. Doing so introduced a use of freed memory, found and fixed in Review 7, K1 |
 
 ## Review 5 (2026-12-31, frame sets `pass13` and `motion4`: two art critics, hardware reviewer, code reviewer)
 

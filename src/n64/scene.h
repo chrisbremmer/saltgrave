@@ -13,5 +13,6 @@ void scene_draw(const World *w, float time);   // submit this frame's draws
 color_t scene_rarity_color(int rarity);
 // Where an enemy's health bar / a floating label should sit.
 V3 scene_enemy_head(const Enemy *e);
+V2 scene_enemy_at(const World *w, const Enemy *e);   // where it is drawn: a corpse slides off the hero
 
 #endif

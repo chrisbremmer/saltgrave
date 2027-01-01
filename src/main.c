@@ -10,7 +10,8 @@
 //
 // Built with BENCH=1 it is the measuring ROM for a console: the bot plays the
 // same fight every time, one tick per frame with no frame-rate cap, the save is
-// neither read nor written, and the numbers stay on screen to be photographed.
+// neither read nor written. One short line shows it is alive (L brings up the
+// pages), and it ends on a summary to be photographed.
 #include <libdragon.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -29,7 +30,6 @@
 #endif
 
 #define MAX_STEPS_PER_FRAME 3      // enough for 25 fps PAL plus a dropped frame
-#define END_SCREEN_LOCK 90         // frames before a death/victory screen takes input
 #define AUTO_TITLE_FRAMES 90
 #define AUTO_SCREEN_FRAMES 150
 #define PERF_LOG_SECONDS 5
@@ -156,20 +156,25 @@ static V3 tour_focus(int stop)
 //                          the tick it lands and six from that tick on
 //
 // A strip is kept only if its subject can be seen and, for an attack, if it was
-// not interrupted; otherwise a later one in the same run is taken.
+// not interrupted; otherwise a later one in the same run is taken. Softer faults
+// (the HUD or a Cinder Sweep over the subject, the hero on top of it, and so on)
+// are counted instead: the first attempt is kept until one with fewer comes, and
+// index.txt names what is wrong with a strip that never got a clean one.
 #define BURST_FRAMES 8
 #define BURST_W 176
 #define BURST_H 144
 #define CONTACT_PRE 6
 #define CONTACT_FRAMES 12
 #define MAX_CAPS 96
+#define SWEEP_SHOWS 24             // ticks a Cinder Sweep's ring and flames stay on screen
+#define NO_STRIP 0xFFFF            // nothing kept yet
 enum { M_CUT1, M_CUT2, M_CUT3, M_SWEEP, M_LANCE, M_DODGE, M_HURT, M_HERO_DIE,
        M_SPAWN, M_HUSK_STRIKE, M_HUSK_DIE, M_SPIT_SHOT, M_SPIT_DIE, M_BRUTE_SWIPE, M_BRUTE_CHARGE, M_BRUTE_DIE,
-       M_BOSS_RISE, M_BOSS_CLEAVE, M_BOSS_SLAM, M_BOSS_VOLLEY, M_BOSS_SUMMON, M_BOSS_DIE, M_COUNT };
+       M_BOSS_RISE, M_BOSS_CLEAVE, M_BOSS_SLAM, M_BOSS_VOLLEY, M_BOSS_SUMMON, M_BOSS_DIE, M_WADE, M_COUNT };
 static const char *const M_NAME[M_COUNT] = {
   "hero-cut1", "hero-cut2", "hero-cut3", "hero-sweep", "hero-lance", "hero-dodge", "hero-hurt", "hero-die",
   "enemy-spawn", "husk-strike", "husk-die", "spitter-shot", "spitter-die", "brute-swipe", "brute-charge", "brute-die",
-  "boss-rise", "boss-cleave", "boss-slam", "boss-volley", "boss-summon", "boss-die"};
+  "boss-rise", "boss-cleave", "boss-slam", "boss-volley", "boss-summon", "boss-die", "enemy-wade"};
 static const uint8_t M_HAS_CONTACT[M_COUNT] = {
   [M_CUT1] = 1, [M_CUT2] = 1, [M_CUT3] = 1, [M_SWEEP] = 1, [M_LANCE] = 1,
   [M_HUSK_STRIKE] = 1, [M_SPIT_SHOT] = 1, [M_BRUTE_SWIPE] = 1, [M_BRUTE_CHARGE] = 1,
@@ -177,32 +182,117 @@ static const uint8_t M_HAS_CONTACT[M_COUNT] = {
 
 // The last few windows of a subject, kept so a strip can begin before the
 // event that says it is wanted.
-typedef struct { uint16_t *px; int n; uint32_t tick[CONTACT_PRE]; } Ring;
+typedef struct {
+  uint16_t *px;
+  int n, w, h;
+  uint32_t tick[CONTACT_PRE];
+  V2 pos[CONTACT_PRE];                             // where the subject stood
+  uint8_t score[CONTACT_PRE], mask[CONTACT_PRE];   // what was wrong with each of them
+} Ring;
+
+// What can be wrong with a frame that is still worth keeping.
+enum { F_HUD = 1, F_SWEEP = 2, F_NEAR = 4, F_CLIP = 8, F_SHORT = 16, F_DRY = 32 };
 
 typedef struct {
-  bool on, done;
+  bool on, landed;
   bool committed;      // an enemy attack that can no longer be called off
   bool charging;       // the brute has been seen mid-charge
   int slot, type;      // enemy followed; slot -1 is the hero
   int frame, step, wait;
-  V2 at;
+  int score, mask;     // faults gathered by the attempt in progress
+  V2 at, from;
 } Strip;
 
 static Strip strip[M_COUNT], contact[M_COUNT];
 static Ring ring[M_COUNT], hero_ring;
+static uint16_t best[M_COUNT], best_contact[M_COUNT];   // faults of the strip kept so far
+static uint32_t sweep_until;
 
 static GfxShot cap[MAX_CAPS];             // what to take from this frame
 static char cap_name[MAX_CAPS][36];
 static int cap_n;
 
-static void window_at(V2 at, int *x, int *y)
+// The Prior stands twice a man's height, so his windows are taller. His cleave
+// also reaches 4.8 m to either side: only the whole screen holds that.
+static bool whole_frame(int move, bool is_contact) { return is_contact && move == M_BOSS_CLEAVE; }
+static bool tall_move(int move) { return move >= M_BOSS_RISE && move <= M_BOSS_DIE; }
+
+static void window_size(int move, bool is_contact, int *w, int *h)
 {
+  bool whole = whole_frame(move, is_contact), tall = move >= 0 && tall_move(move);
+  *w = whole ? SCREEN_W : tall ? 208 : BURST_W;
+  *h = whole ? SCREEN_H : tall ? 192 : BURST_H;
+}
+
+static void window_at(V2 at, int w, int h, int *x, int *y)
+{
+  if (w >= SCREEN_W) { *x = *y = 0; return; }
   float sx = SCREEN_W / 2, sy = SCREEN_H / 2;
   // draw() has not run for this tick yet, so the camera of the last frame is
   // used, which is at most a pixel or two behind.
-  gfx_project(v3(at.x, 0.9f, at.z), &sx, &sy);
-  *x = (int)sx - BURST_W / 2;             // not clamped: off-screen is letterboxed
-  *y = (int)sy - BURST_H / 2 - 8;
+  gfx_project(v3(at.x, h > BURST_H ? 1.6f : 0.9f, at.z), &sx, &sy);
+  *x = (int)sx - w / 2;                   // not clamped: off-screen is letterboxed
+  *y = (int)sy - h / 2 - 8;
+}
+
+// The screen box round a standing figure (`slot` -1: the hero).
+static bool body_box(V2 at, int slot, float *x0, float *y0, float *x1, float *y1)
+{
+  int type = slot < 0 ? -1 : world.enemies[slot].type;
+  float tall = type == EN_BOSS ? 3.4f : type == EN_BRUTE ? 2.2f : type == EN_SPITTER ? 1.3f : 1.7f;
+  float half = type == EN_BOSS ? 36.0f : type == EN_BRUTE ? 34.0f : 14.0f;   // arms out
+  float fx, fy, hx, hy;
+  if (!gfx_project(v3(at.x, 0.1f, at.z), &fx, &fy) || !gfx_project(v3(at.x, tall, at.z), &hx, &hy)) return false;
+  *x0 = fminf(fx, hx) - half;
+  *x1 = fmaxf(fx, hx) + half;
+  *y0 = hy;
+  *y1 = fy;
+  return true;
+}
+
+// Is any of the figure behind the vitals plate, the skill boxes or the boss bar?
+static bool under_hud(V2 at, int slot)
+{
+  float x0, y0, x1, y1;
+  if (!body_box(at, slot, &x0, &y0, &x1, &y1)) return false;
+  bool boss_bar = world.boss_slot >= 0 && enemy_alive(&world.enemies[world.boss_slot]);
+  static const float HUD_BOX[3][4] = {{24, 16, 134, 52}, {218, 206, 296, 224}, {23, 207, 195, 225}};
+  for (int i = 0; i < (boss_bar ? 3 : 2); i++)
+    if (x0 < HUD_BOX[i][2] && x1 > HUD_BOX[i][0] && y0 < HUD_BOX[i][3] && y1 > HUD_BOX[i][1]) return true;
+  return false;
+}
+
+static bool clipped(V2 at, int slot)
+{
+  float x0, y0, x1, y1;
+  return !body_box(at, slot, &x0, &y0, &x1, &y1) || x0 < 0 || y0 < 0 || x1 > SCREEN_W || y1 > SCREEN_H;
+}
+
+// The faults of one frame of a move, as a weight; their names go into *mask.
+static int frame_faults(int move, bool is_contact, V2 at, int slot, int *mask)
+{
+  int score = 0;
+  if (!whole_frame(move, is_contact) && under_hud(at, slot)) { score += 4; *mask |= F_HUD; }
+  // These are looked for right out to the screen's edges (see anywhere_ok).
+  if ((move == M_SPIT_SHOT || move == M_SPIT_DIE || move == M_SPAWN) && clipped(at, slot)) {
+    score += 4;
+    *mask |= F_CLIP;
+  }
+  bool swept = world.player.state == PS_SWEEP || world.tick < sweep_until;
+  if (swept && move != M_SWEEP && (is_contact || move == M_BRUTE_SWIPE || move == M_SPAWN || move == M_WADE)) {
+    score += 4;
+    *mask |= F_SWEEP;
+  }
+  if ((move == M_SPIT_SHOT || move == M_SPIT_DIE) && v2_dist(world.player.pos, at) < 3.0f) {
+    score += 1;
+    *mask |= F_NEAR;
+  }
+  if (move == M_WADE &&
+      level_tile(&world.level, level_tile_of(at.x), level_tile_of(at.z)) != T_WATER) {
+    score += 4;
+    *mask |= F_DRY;
+  }
+  return score;
 }
 
 // Is a body at `o` standing between one at `at` and the camera?
@@ -249,44 +339,87 @@ static void cap_add(int move, bool is_contact, int frame, V2 at, const uint16_t 
 {
   if (cap_n >= MAX_CAPS) return;
   GfxShot *c = &cap[cap_n];
-  *c = (GfxShot){.name = cap_name[cap_n], .w = BURST_W, .h = BURST_H, .from = from};
+  int w, h;
+  window_size(move, is_contact, &w, &h);
+  *c = (GfxShot){.name = cap_name[cap_n], .w = w, .h = h, .from = from};
   snprintf(cap_name[cap_n], sizeof(cap_name[0]), "m-%s%s-%d", M_NAME[move], is_contact ? "-contact" : "", frame);
-  if (!from) window_at(at, &c->x0, &c->y0);
+  if (!from) window_at(at, c->w, c->h, &c->x0, &c->y0);
   cap_n++;
 }
 
-static void ring_push(Ring *r, V2 at)
+static void ring_push(Ring *r, int move, V2 at, int slot)
 {
   if (!r->px || cap_n >= MAX_CAPS) return;
   int k = r->n++ % CONTACT_PRE;
   GfxShot *c = &cap[cap_n++];
-  *c = (GfxShot){.w = BURST_W, .h = BURST_H, .hold = r->px + k * BURST_W * BURST_H};
-  window_at(at, &c->x0, &c->y0);
+  *c = (GfxShot){.w = r->w, .h = r->h, .hold = r->px + k * r->w * r->h};
+  window_at(at, r->w, r->h, &c->x0, &c->y0);
   r->tick[k] = world.tick;
+  r->pos[k] = at;
+  int mask = 0;
+  r->score[k] = move < 0 ? 0 : frame_faults(move, true, at, slot, &mask);   // the hero's shared ring: see below
+  r->mask[k] = mask | (move < 0 && (world.player.state == PS_SWEEP || world.tick < sweep_until) ? F_SWEEP : 0);
 }
 
-static bool ring_open(Ring *r)
+static void ring_close(Ring *r)
+{
+  free(r->px);
+  r->px = NULL;
+}
+
+static bool ring_open(Ring *r, int w, int h)
 {
   r->n = 0;
-  if (!r->px) r->px = malloc(CONTACT_PRE * BURST_W * BURST_H * sizeof(uint16_t));
+  if (r->px && (r->w != w || r->h != h)) ring_close(r);
+  r->w = w;
+  r->h = h;
+  if (!r->px) r->px = malloc(CONTACT_PRE * w * h * sizeof(uint16_t));
   if (!r->px) debugf("STRIP nomem\n");
   return r->px != NULL;
 }
 
+static void faults_report(int move, bool is_contact, int mask)
+{
+  static const char *const WHY[] = {"hud", "sweep", "hero-near", "off-screen", "short-charge", "left-water"};
+  char text[80];
+  int n = 0;
+  text[0] = 0;
+  for (int i = 0; i < 6; i++)
+    if (mask & (1 << i)) n += snprintf(text + n, sizeof(text) - n, "%s%s", n ? "," : "", WHY[i]);
+  debugf("STRIP done %s%s faults=%s\n", M_NAME[move], is_contact ? "-contact" : "", n ? text : "none");
+}
+
 // The attack lands on this frame: write out what led up to it. The frames from
-// here on are written as they happen.
-static void contact_land(int move, Ring *r)
+// here on are written as they happen. False if the strip kept so far is no worse.
+static bool contact_land(int move, Ring *r)
 {
   Strip *c = &contact[move];
   int held = r->n < CONTACT_PRE ? r->n : CONTACT_PRE;
+  c->score = c->mask = 0;
+  for (int i = 0; i < held; i++) {
+    int k = (r->n - held + i) % CONTACT_PRE;
+    c->score += r->score[k] + (r == &hero_ring && move != M_SWEEP && (r->mask[k] & F_SWEEP) ? 4 : 0);
+    c->mask |= r->mask[k] & (move == M_SWEEP ? ~F_SWEEP : ~0);
+  }
+  // A charge must be seen running: long enough, and still moving just before it stops.
+  if (move == M_BRUTE_CHARGE &&
+      (v2_dist(c->from, c->at) < 3.0f || (held && v2_dist(r->pos[(r->n - held) % CONTACT_PRE], c->at) < 1.5f))) {
+    c->score += 16;
+    c->mask |= F_SHORT;
+  }
+  // The landing frame counts now, before anything is queued: a strip dropped
+  // later on this same tick would free the ring under the frames queued here.
+  int landing_mask = 0;
+  if (c->score + frame_faults(move, true, c->at, c->slot, &landing_mask) >= best_contact[move]) return false;
   uint32_t first = held ? r->tick[(r->n - held) % CONTACT_PRE] : world.tick;
   debugf("STRIP start %s-contact step=1 run=%d tick=%lu\n", M_NAME[move], shot_run + 1, (unsigned long)first);
   debugf("STRIP contact %s-contact frame=%d tick=%lu\n", M_NAME[move], held + 1, (unsigned long)world.tick);
   for (int i = 0; i < held; i++)
-    cap_add(move, true, i, c->at, r->px + (r->n - held + i) % CONTACT_PRE * BURST_W * BURST_H);
+    cap_add(move, true, i, c->at, r->px + (r->n - held + i) % CONTACT_PRE * r->w * r->h);
   c->frame = held;
   c->step = held + CONTACT_FRAMES - CONTACT_PRE;   // frames the finished strip will have
-  c->done = true;
+  c->landed = true;
+  return true;
 }
 
 // Which strike strip an enemy's wind-up belongs to.
@@ -299,9 +432,10 @@ static int strike_of(const Enemy *e)
        : e->attack == ATK_CHARGE ? M_BRUTE_CHARGE : M_BRUTE_SWIPE;
 }
 
-// A charge ends where it ends and the volley is loosed from range: these two
-// need not be near the middle of the screen.
-static bool anywhere_ok(int move) { return move == M_BRUTE_CHARGE || move == M_BOSS_VOLLEY; }
+// A charge ends where it ends, and the volley and the spit are loosed from
+// range: these need not be near the middle of the screen. (The camera follows
+// the hero, so the middle holds nothing more than 3 m from him.)
+static bool anywhere_ok(int move) { return move == M_BRUTE_CHARGE || move == M_BOSS_VOLLEY || move == M_SPIT_SHOT; }
 
 // Follow an enemy's attack. Returns 1 on the tick it lands, -1 if it was called
 // off first (staggered, killed, cut short by the boss's second phase), else 0.
@@ -327,21 +461,29 @@ static int strike_progress(Strip *s, int move)
   return e->state == ES_WINDUP || e->state == ES_ATTACK ? 0 : -1;
 }
 
-static void motion_start(int which, int slot, int step)
+// False if this one is not taken: one is being written, or the one kept is as good.
+static bool motion_start(int which, int slot, int step)
 {
   Strip *s = &strip[which];
-  if (s->on || s->done) return;
+  if (s->on || !best[which]) return false;
+  V2 at = slot < 0 ? world.player.pos : world.enemies[slot].pos;
+  int mask = 0, score = frame_faults(which, false, at, slot, &mask);
+  if ((which == M_BOSS_VOLLEY || which == M_BOSS_SLAM) && clipped(at, slot)) { score += 8; mask |= F_CLIP; }
+  if (score >= best[which]) return false;
+  score -= frame_faults(which, false, at, slot, &mask);     // the first frame counts itself
   *s = (Strip){.on = true, .slot = slot, .step = step < 1 ? 1 : step,
-               .type = slot < 0 ? 0 : world.enemies[slot].type,
-               .at = slot < 0 ? world.player.pos : world.enemies[slot].pos};
+               .type = slot < 0 ? 0 : world.enemies[slot].type, .at = at, .from = at, .score = score, .mask = mask};
   debugf("STRIP start %s step=%d run=%d tick=%lu\n", M_NAME[which], s->step, shot_run + 1,
          (unsigned long)world.tick);
+  return true;
 }
 
 // Start whatever can start on this tick.
 static void motion_triggers(void)
 {
   const Player *p = &world.player;
+  for (int i = 0; i < world.event_count; i++)
+    if (world.events[i].type == EV_SWEEP) sweep_until = world.tick + SWEEP_SHOWS;
   if (p->state == PS_DEAD && p->state_t <= 1) motion_start(M_HERO_DIE, -1, 5);   // one chance only
   if (in_view(p->pos, false, -1)) {
     if (p->state == PS_ATTACK && p->state_t <= 1) motion_start(M_CUT1 + (p->combo > 2 ? 2 : p->combo), -1, 2);
@@ -352,13 +494,19 @@ static void motion_triggers(void)
   }
   for (int i = 0; i < MAX_ENEMIES; i++) {
     const Enemy *e = &world.enemies[i];
-    if (e->state == ES_NONE || e->state_t > 1) continue;
+    if (e->state == ES_NONE) continue;
     bool boss = e->type == EN_BOSS;
+    // Someone in the brine, for the foam round a wader's legs.
+    if (!boss && e->state != ES_SPAWN && e->state != ES_DYING && enemy_alive(e) &&
+        level_tile(&world.level, level_tile_of(e->pos.x), level_tile_of(e->pos.z)) == T_WATER &&
+        in_view(e->pos, false, i))
+      motion_start(M_WADE, i, 3);
+    if (e->state_t > 1) continue;
     if (e->state == ES_SPAWN) {
-      if (in_view(e->pos, boss, i)) motion_start(boss ? M_BOSS_RISE : M_SPAWN, i, boss ? 8 : 3);
+      if (in_view(e->pos, true, i)) motion_start(boss ? M_BOSS_RISE : M_SPAWN, i, boss ? 8 : 3);
     } else if (e->state == ES_DYING) {
       // A fall is also hidden by the hero standing over it.
-      if (in_view(e->pos, boss, i) && (boss || !in_front(p->pos, e->pos)))
+      if (in_view(e->pos, boss || e->type == EN_SPITTER, i) && (boss || !in_front(p->pos, e->pos)))
         motion_start(boss ? M_BOSS_DIE : e->type == EN_HUSK ? M_HUSK_DIE : e->type == EN_SPITTER ? M_SPIT_DIE
                      : M_BRUTE_DIE, i, boss ? 8 : 3);
     } else if (e->state == ES_WINDUP && e->state_t == 0) {
@@ -368,8 +516,10 @@ static void motion_triggers(void)
       if (which == M_BRUTE_CHARGE) span += 14;
       motion_start(which, i, (span + BURST_FRAMES - 1) / BURST_FRAMES);
       Strip *c = &contact[which];
-      if (M_HAS_CONTACT[which] && !c->on && !c->done && ring_open(&ring[which]))
-        *c = (Strip){.on = true, .slot = i, .type = e->type, .at = e->pos};
+      int w, h;
+      window_size(which, true, &w, &h);
+      if (M_HAS_CONTACT[which] && !c->on && best_contact[which] && ring_open(&ring[which], w, h))
+        *c = (Strip){.on = true, .slot = i, .type = e->type, .at = e->pos, .from = e->pos};
     }
   }
 }
@@ -381,7 +531,7 @@ static void motion_watch(void)
   if (state != GS_PLAY && state != GS_DEAD && state != GS_VICTORY) return;
   motion_triggers();
 
-  // The hero's attacks: they share one ring, which runs until all are taken.
+  // The hero's attacks: they share one ring, which runs until all are clean.
   static const uint8_t hero_moves[] = {M_CUT1, M_CUT2, M_CUT3, M_SWEEP, M_LANCE};
   bool hit = false, swept = false, thrown = false, wanted = false;
   for (int i = 0; i < world.event_count; i++) {
@@ -394,26 +544,29 @@ static void motion_watch(void)
   for (int i = 0; i < COUNT_OF(hero_moves); i++) {
     int m = hero_moves[i];
     Strip *c = &contact[m];
-    if (c->done) continue;
+    if (!best_contact[m]) continue;
     wanted = true;
+    if (c->on) continue;
     // A cut must connect: a swing through empty air shows no contact.
     bool lands = m == M_SWEEP ? swept : m == M_LANCE ? thrown
                  : p->state == PS_ATTACK && (p->combo > 2 ? 2 : p->combo) == m - M_CUT1 &&
                    p->state_t == windup + 1 && hit;
     if (lands && hero_ring.px && in_view(p->pos, false, -1)) {
       *c = (Strip){.on = true, .slot = -1, .at = p->pos};
-      contact_land(m, &hero_ring);
+      c->on = contact_land(m, &hero_ring);
     }
   }
 
   // Enemy attacks in progress.
   for (int m = 0; m < M_COUNT; m++) {
     Strip *c = &contact[m];
-    if (!c->on || c->done || c->slot < 0) continue;
+    if (!c->on || c->landed || c->slot < 0) continue;
     subject_at(c);
     int got = strike_progress(c, m);
-    if (got > 0 && in_view(c->at, anywhere_ok(m), c->slot)) contact_land(m, &ring[m]);
-    else if (got != 0) c->on = false;         // called off or hidden: wait for another
+    if (got == 0) continue;
+    if (got > 0 && in_view(c->at, anywhere_ok(m), c->slot) && contact_land(m, &ring[m])) continue;
+    c->on = false;                          // called off, hidden or no better: wait for another
+    ring_close(&ring[m]);
   }
 
   // The frames of contact strips, from the landing tick on, then the rings.
@@ -421,23 +574,29 @@ static void motion_watch(void)
     Strip *c = &contact[m];
     if (!c->on) { continue; }
     V2 at = subject_at(c);
-    if (c->done) {
-      cap_add(m, true, c->frame, at, NULL);
-      if (++c->frame >= c->step) {
+    if (c->landed) {
+      c->score += frame_faults(m, true, at, c->slot, &c->mask);
+      if (c->score >= best_contact[m]) {
+        debugf("STRIP drop %s-contact\n", M_NAME[m]);
         c->on = false;
-        free(ring[m].px);                     // its held frames went out on an earlier tick
-        ring[m].px = NULL;
+      } else {
+        cap_add(m, true, c->frame, at, NULL);
+        if (++c->frame >= c->step) {
+          c->on = false;
+          best_contact[m] = c->score;
+          faults_report(m, true, c->mask);
+        }
       }
+      if (!c->on) ring_close(&ring[m]);       // its held frames went out on an earlier tick
     } else {
-      ring_push(&ring[m], at);
+      ring_push(&ring[m], m, at, c->slot);
     }
   }
   if (wanted) {
-    if (hero_ring.px || ring_open(&hero_ring)) ring_push(&hero_ring, p->pos);
+    if (hero_ring.px || ring_open(&hero_ring, BURST_W, BURST_H)) ring_push(&hero_ring, -1, p->pos, -1);
   } else if (hero_ring.px && !contact[M_LANCE].on && !contact[M_SWEEP].on && !contact[M_CUT3].on &&
              !contact[M_CUT2].on && !contact[M_CUT1].on) {
-    free(hero_ring.px);
-    hero_ring.px = NULL;
+    ring_close(&hero_ring);
   }
 
   // The sampled strips.
@@ -445,21 +604,39 @@ static void motion_watch(void)
     Strip *s = &strip[m];
     if (!s->on) continue;
     V2 at = subject_at(s);
+    bool drop = false;
     if (s->slot >= 0 && !s->committed && (M_HAS_CONTACT[m] || m == M_BOSS_VOLLEY || m == M_BOSS_SUMMON)) {
       int got = strike_progress(s, m);
       // A charge is the move from the moment it starts.
       if (m == M_BRUTE_CHARGE && s->charging && got == 0) s->committed = true;
       if (got > 0) s->committed = true;
-      if (got < 0 || (got > 0 && m != M_BRUTE_CHARGE && !in_view(at, anywhere_ok(m), s->slot))) {
-        debugf("STRIP drop %s\n", M_NAME[m]);
-        s->on = false;
-        continue;
-      }
+      drop = got < 0 || (got > 0 && m != M_BRUTE_CHARGE && !in_view(at, anywhere_ok(m), s->slot));
     }
-    if (s->wait > 0) { s->wait--; continue; }
+    if (m == M_WADE) {                       // a wader that dies or goes is not wading
+      const Enemy *e = &world.enemies[s->slot];
+      drop = e->state == ES_NONE || e->state == ES_DYING || e->type != s->type;
+    }
+    if (!drop && s->wait > 0) { s->wait--; continue; }
+    if (!drop) {
+      s->score += frame_faults(m, false, at, s->slot, &s->mask);
+      if (m == M_BRUTE_CHARGE && s->frame == BURST_FRAMES - 1 && v2_dist(s->from, at) < 3.0f) {
+        s->score += 16;
+        s->mask |= F_SHORT;
+      }
+      drop = s->score >= best[m];
+    }
+    if (drop) {
+      debugf("STRIP drop %s\n", M_NAME[m]);
+      s->on = false;
+      continue;
+    }
     cap_add(m, false, s->frame, at, NULL);
     s->wait = s->step - 1;
-    if (++s->frame >= BURST_FRAMES) { s->on = false; s->done = true; }
+    if (++s->frame >= BURST_FRAMES) {
+      s->on = false;
+      best[m] = s->score;
+      faults_report(m, false, s->mask);
+    }
   }
 }
 
@@ -467,8 +644,11 @@ static void motion_watch(void)
 static void motion_missing(void)
 {
   for (int m = 0; m < M_COUNT; m++) {
-    if (!strip[m].done && !strip[m].on) debugf("STRIP missing %s\n", M_NAME[m]);
-    if (M_HAS_CONTACT[m] && !contact[m].done) debugf("STRIP missing %s-contact\n", M_NAME[m]);
+    // A half-written attempt must not replace a finished one.
+    if (strip[m].on && best[m] != NO_STRIP) debugf("STRIP drop %s\n", M_NAME[m]);
+    if (contact[m].on && contact[m].landed && best_contact[m] != NO_STRIP) debugf("STRIP drop %s-contact\n", M_NAME[m]);
+    if (best[m] == NO_STRIP && !strip[m].on) debugf("STRIP missing %s\n", M_NAME[m]);
+    if (M_HAS_CONTACT[m] && best_contact[m] == NO_STRIP) debugf("STRIP missing %s-contact\n", M_NAME[m]);
   }
 }
 #endif
@@ -496,7 +676,11 @@ static int heap_used_kb(void)
 //         upper estimate, and time spent only in the RSP is in neither.
 #define LOAD_LOOP_MS 250.0f        // a longer loop is a level build, not a frame
 #define OVER_MS 33.34f             // work beyond this does not fit in 30 fps
-#define LATE_MS 41.7f              // a period of three or more NTSC refreshes
+#if BENCH
+#define LATE_MS 34.5f              // uncapped, a loop this long has not kept up with 30 fps
+#else
+#define LATE_MS 41.7f              // capped, a period of three or more NTSC refreshes
+#endif
 #define PLACE_CORRIDOR MAX_ROOMS
 #define PLACE_INVENTORY (MAX_ROOMS + 1)
 #define PLACES (MAX_ROOMS + 2)
@@ -508,6 +692,8 @@ typedef struct {
   int frames, over, late, loads, tris_peak;
   float ms_sum, ms_max, work_sum, work_max, cpu_sum;
   float period_sum, buf_sum, span_sum, tmem_sum;      // the RDP counters, in ms
+  float rsp_sum;                                      // BENCH: see the RSP timer below
+  int rsp_n;
   float part[PT_COUNT];
 } Meter;
 
@@ -520,11 +706,57 @@ static Meter place[PLACES], worst;
 static int worst_room, run_tris;
 static bool worst_inventory;
 static float run_work_max, run_ms_max;
+static int page_frames;            // measured frames that also drew a page (L): they cost extra
+#endif
+
+#if BENCH
+// ---- The RSP timer ------------------------------------------------------------
+// A syncpoint goes in after each frame's last command and the RSP raises an
+// interrupt when it gets there. A frame's RSP time runs from when its commands
+// started to be queued, or from the previous frame's syncpoint if the RSP was
+// still busy then, to its own. It is an upper bound: it includes the RSP waiting
+// for the RDP or for the CPU to queue more, and the audio mixed in between.
+#define RSP_SLOTS 8
+static rspq_syncpoint_t rsp_sync[RSP_SLOTS];
+static uint64_t rsp_from[RSP_SLOTS], rsp_last_done;
+static volatile uint32_t rsp_sent, rsp_seen;
+static uint64_t rsp_ticks;          // not yet collected by the meter
+static int rsp_count;
+
+// In the SP interrupt, or with interrupts off.
+static void rsp_collect(void)
+{
+  while (rsp_seen != rsp_sent && rspq_syncpoint_check(rsp_sync[rsp_seen % RSP_SLOTS])) {
+    uint64_t now = get_ticks(), from = rsp_from[rsp_seen % RSP_SLOTS];
+    if (rsp_last_done > from) from = rsp_last_done;
+    if (now - from < TICKS_FROM_MS(250)) {      // longer is a level build
+      rsp_ticks += now - from;
+      rsp_count++;
+    }
+    rsp_last_done = now;
+    rsp_seen++;
+  }
+}
+
+// Called after gfx_end(); `from` is when the frame's first command could be queued.
+static void rsp_mark(uint64_t from)
+{
+  if (rsp_sent - rsp_seen >= RSP_SLOTS) return;
+  // Interrupts stay on here: creating a syncpoint can wait on an earlier one.
+  rspq_syncpoint_t sync = rspq_syncpoint_new();
+  disable_interrupts();
+  rsp_sync[rsp_sent % RSP_SLOTS] = sync;
+  rsp_from[rsp_sent % RSP_SLOTS] = from;
+  rsp_sent++;
+  rsp_collect();
+  enable_interrupts();
+  rspq_flush();
+}
 #endif
 
 static float meter_pct(float part, float whole) { return whole > 0.0f ? 100.0f * part / whole : 0.0f; }
 
-static void meter_add(Meter *m, float work, int tris)
+static void meter_add(Meter *m, float work, int tris, float rsp_ms, int rsp_n)
 {
   GfxRdp r = gfx_rdp_counters();
   m->frames++;
@@ -540,6 +772,8 @@ static void meter_add(Meter *m, float work, int tris)
   m->buf_sum += rdp_ms(r.buf_busy);
   m->span_sum += rdp_ms(r.pipe_busy);
   m->tmem_sum += rdp_ms(r.tmem_busy);
+  m->rsp_sum += rsp_ms;
+  m->rsp_n += rsp_n;
   for (int i = 0; i < PT_COUNT; i++) m->part[i] += part_ms[i];
 }
 
@@ -550,11 +784,12 @@ static void meter_restart(void)
 }
 
 #if BENCH
-// A window is the worst so far if its mean work is the highest.
+// A window is the worst so far if its mean period is the longest: work holds
+// no RSP time, so it would pass over a window the RSP made slow.
 static void bench_rank(const Meter *m, int room, bool inventory)
 {
   if (m->frames < 30) return;
-  if (worst.frames && m->work_sum / m->frames <= worst.work_sum / worst.frames) return;
+  if (worst.frames && m->ms_sum / m->frames <= worst.ms_sum / worst.frames) return;
   worst = *m;
   worst_room = room;
   worst_inventory = inventory;
@@ -563,15 +798,16 @@ static void bench_rank(const Meter *m, int room, bool inventory)
 static void bench_report(void)
 {
   bench_rank(&window, level_room_at(&world.level, world.player.pos, 0.0f), false);
-  debugf("BENCH done peak_tris=%d worst_work_ms=%.2f worst_period_ms=%.2f\n", run_tris, (double)run_work_max,
-         (double)run_ms_max);
+  debugf("BENCH done peak_tris=%d worst_work_ms=%.2f worst_period_ms=%.2f page_frames=%d\n", run_tris,
+         (double)run_work_max, (double)run_ms_max, page_frames);
   for (int i = 0; i < PLACES; i++) {
     const Meter *m = &place[i];
     if (!m->frames) continue;
     debugf("BENCH place=%d frames=%d work_ms=%.2f period_ms=%.2f cpu_ms=%.2f load_pct=%.1f over33=%d late=%d "
-           "tris_peak=%d\n", i, m->frames, (double)(m->work_sum / m->frames), (double)(m->ms_sum / m->frames),
-           (double)(m->cpu_sum / m->frames), (double)meter_pct(m->buf_sum, m->period_sum), m->over, m->late,
-           m->tris_peak);
+           "tris_peak=%d period_max_ms=%.2f rsp_ms=%.2f\n", i, m->frames, (double)(m->work_sum / m->frames),
+           (double)(m->ms_sum / m->frames), (double)(m->cpu_sum / m->frames),
+           (double)meter_pct(m->buf_sum, m->period_sum), m->over, m->late, m->tris_peak, (double)m->ms_max,
+           (double)(m->rsp_sum / maxi(1, m->rsp_n)));
   }
 }
 #endif
@@ -585,16 +821,28 @@ static void meter_frame(void)
 #endif
   // The loop that builds a level takes long enough to wrap the RDP's 24-bit
   // counters, and one such value would swamp five seconds of averages.
+  float rsp_ms = 0.0f;
+  int rsp_n = 0;
+#if BENCH
+  disable_interrupts();
+  rsp_ms = TICKS_TO_US(rsp_ticks) / 1000.0f;
+  rsp_n = rsp_count;
+  rsp_ticks = 0;
+  rsp_count = 0;
+  enable_interrupts();
+#endif
   if (frame_ms > LOAD_LOOP_MS) {
     window.loads++;
     return;
   }
   float work = cpu_ms + rdp_ms(gfx_rdp_counters().buf_busy);
-  meter_add(&window, work, tris);
+  meter_add(&window, work, tris, rsp_ms, rsp_n);
 #if BENCH
   if (state == GS_PLAY || state == GS_INVENTORY) {
     int room = level_room_at(&world.level, world.player.pos, 0.0f);
-    meter_add(&place[state == GS_INVENTORY ? PLACE_INVENTORY : room >= 0 ? room : PLACE_CORRIDOR], work, tris);
+    meter_add(&place[state == GS_INVENTORY ? PLACE_INVENTORY : room >= 0 ? room : PLACE_CORRIDOR], work, tris,
+              rsp_ms, rsp_n);
+    page_frames += perf_page != 0;
     run_tris = maxi(run_tris, tris);
     run_work_max = fmaxf(run_work_max, work);
     run_ms_max = fmaxf(run_ms_max, frame_ms);
@@ -624,6 +872,9 @@ static void meter_frame(void)
          (double)(h->buf_sum / n), (double)meter_pct(h->buf_sum, h->period_sum), (double)(h->span_sum / n),
          (double)(h->tmem_sum / n), (double)(h->work_sum / n), (double)h->work_max, h->over, h->late,
          h->tris_peak, h->loads);
+#if BENCH
+  debugf("PERFRSP rsp_ms=%.2f frames=%d\n", (double)(h->rsp_sum / maxi(1, h->rsp_n)), h->rsp_n);
+#endif
 #endif
   meter_restart();
 }
@@ -657,6 +908,7 @@ static void start_run(void)
 #endif
 #if BENCH
   bench_inv_done = false;
+  page_frames = 0;
   meter_restart();                 // the first window starts with the run, not the title
 #endif
   world_init(&world, &profile, seed);
@@ -675,6 +927,7 @@ static void start_run(void)
 #endif
 #if SHOTS
   if (shot_run == 1) bot_init(&bot, seed, 0);   // the second run exists to be lost
+  sweep_until = 0;                              // the new run counts its ticks from the start
 #endif
   debugf("RUN start depth=%d level=%d seed=%lu\n", world.depth, world.player.level, (unsigned long)seed);
   set_state(GS_PLAY);
@@ -797,12 +1050,51 @@ static void sim_tick(void)
 
   // The camera eases after the hero, and leans in when a run ends.
   const Player *p = &world.player;
-  // While the boss lives the view leans a little down-screen: his bar runs along the bottom.
-  bool boss_up = world.boss_slot >= 0 && enemy_alive(&world.enemies[world.boss_slot]);
-  cam_lean += ((boss_up ? -0.15f : 0.0f) - cam_lean) * 0.05f;
-  cam.x += (p->pos.x - cam_lean - cam.x) * 0.24f;
-  cam.z += (p->pos.z - cam_lean - cam.z) * 0.24f;
-  cam_zoom += ((world.run_state == RUN_PLAYING ? 1.0f : 0.86f) - cam_zoom) * 0.04f;
+  // While the Prior stands or falls near by, the view moves far enough toward him
+  // to hold him whole, but never so far that the hero nears an edge. All of it in
+  // metres as seen on screen: up is (-1,-1) on the floor, right is (1,-1), and a
+  // metre of floor or of height shows as 0.74 or 0.67 of a metre going up.
+  static float cam_side;
+  float want_up = 0.0f, want_side = 0.0f, want_y = 0.9f;
+  const Enemy *boss = NULL;               // by type: the rules drop boss_slot the moment he dies
+  for (int i = 0; i < MAX_ENEMIES; i++)
+    if (world.enemies[i].type == EN_BOSS && world.enemies[i].state != ES_NONE) boss = &world.enemies[i];
+  float want_zoom = 1.0f;
+  if (boss) {
+    if (boss->state != ES_DYING) want_up = -0.16f; // his bar runs along the bottom
+    float dx = boss->pos.x - p->pos.x, dz = boss->pos.z - p->pos.z;
+    float near = clampf((10.5f - sqrtf(dx * dx + dz * dz)) / 2.5f, 0.0f, 1.0f);
+    float up = (-dx - dz) * 0.5255f, side = (dx - dz) * 0.7071f;    // his feet, from the hero's
+    bool show = boss->state == ES_SPAWN || boss->state == ES_DYING;
+    bool tall = boss->state == ES_SPAWN ||
+                (boss->state != ES_DYING && (boss->attack == ATK_SLAM || boss->attack == ATK_SUMMON) &&
+                 boss->state != ES_CHASE);
+    // How far he reaches above and below his feet; dying, he ends up lying toward where he faces.
+    float high = tall ? 4.0f : 3.0f, low = 0.0f;
+    if (boss->state == ES_DYING) {
+      float lies = (-boss->facing.x - boss->facing.z) * 0.5255f * 3.4f;
+      high = fmaxf(3.0f, lies + 0.6f);
+      low = fminf(0.0f, lies);
+    }
+    float lean = show ? 0.70f : 0.35f;
+    float v = up * lean;
+    v = fmaxf(v, up + high - 3.15f);              // his top under the upper edge
+    v = fminf(v, up + low + (boss->state == ES_DYING ? 2.4f : 1.35f));   // his feet above the bar
+    v = fminf(v, 1.6f);                           // the hero stays 40 pixels off the bottom
+    v = fmaxf(v, -1.4f);                          // and off the top
+    float h = clampf(side * lean, -3.2f, 3.2f);
+    want_up += (v * 0.9523f + 0.16f) * near;      // per floor axis: 1 / (0.74 * 1.414)
+    want_side = h * 0.7071f * near;
+    if (tall) want_y += 0.35f * near;
+    if (tall || show) want_zoom = 1.0f + 0.07f * near;   // a step back, to get all of him in
+  }
+  cam_lean += (want_up - cam_lean) * 0.18f;
+  cam_side = world.tick < 2 ? 0.0f : cam_side + (want_side - cam_side) * 0.18f;
+  cam.x += (p->pos.x - cam_lean + cam_side - cam.x) * 0.24f;
+  cam.z += (p->pos.z - cam_lean - cam_side - cam.z) * 0.24f;
+  cam.y += (want_y - cam.y) * 0.18f;
+  cam_zoom += ((world.run_state == RUN_PLAYING ? want_zoom : 0.86f) - cam_zoom) *
+              (want_zoom > cam_zoom && world.run_state == RUN_PLAYING ? 0.12f : 0.04f);
 
 #if AUTOPLAY
   if (state == GS_PLAY && world.run_state == RUN_PLAYING && bot_manage_inventory(&world)) {
@@ -961,8 +1253,13 @@ static void draw_held(void)
            held_inventory ? "inventory" : room_name(held_room), FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 62, "work ms  mean %.1f  worst %.1f  over33 %d",
            (double)(h->work_sum / n), (double)h->work_max, h->over);
+#if BENCH
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 74, "period %.1f/%.1f  late %d  rsp %.1f",
+           (double)(h->ms_sum / n), (double)h->ms_max, h->late, (double)(h->rsp_sum / maxi(1, h->rsp_n)));
+#else
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 74, "period   mean %.1f  worst %.1f  late %d",
            (double)(h->ms_sum / n), (double)h->ms_max, h->late);
+#endif
   if (has_load(h))
     gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 86, "cpu %.1f  load %.0f%% %.1fms  tris %d",
              (double)(h->cpu_sum / n), (double)meter_pct(h->buf_sum, h->period_sum), (double)(h->buf_sum / n),
@@ -980,6 +1277,7 @@ static void draw_held(void)
 
 #if BENCH
 // The end of a benchmark run: the worst window, the peaks, and every place.
+// Times are milliseconds, "mean/worst" where there are two.
 static void draw_summary(void)
 {
   gfx_rect(SAFE_X - 2, 20, SAFE_R + 2, 220, RGBA32(0, 0, 0, 255));
@@ -987,33 +1285,49 @@ static void draw_summary(void)
            FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
   const Meter *w = &worst;
   float n = w->frames ? (float)w->frames : 1.0f;
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 36, "worst window: %s",
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 34, "slowest window: %s",
            worst_inventory ? "inventory" : room_name(worst_room));
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 48, "work %.1f/%.1f  period %.1f/%.1f",
-           (double)(w->work_sum / n), (double)w->work_max, (double)(w->ms_sum / n), (double)w->ms_max);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 60, "cpu %.1f  load %.0f%%  over33 %d late %d",
-           (double)(w->cpu_sum / n), (double)meter_pct(w->buf_sum, w->period_sum), w->over, w->late);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 74, "run: tris %d  worst %.1f/%.1f",
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 46, "period %.1f/%.1f  late %d  over33 %d",
+           (double)(w->ms_sum / n), (double)w->ms_max, w->late, w->over);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 58, "cpu %.1f  rsp %.1f  load %.0f%%  work %.1f",
+           (double)(w->cpu_sum / n), (double)(w->rsp_sum / maxi(1, w->rsp_n)),
+           (double)meter_pct(w->buf_sum, w->period_sum), (double)(w->work_sum / n));
+  gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 70, "run: tris %d  worst %.1f/%.1f",
            run_tris, (double)run_work_max, (double)run_ms_max);
-  static const char *const HEAD[] = {"frames", "work", "per.", "load", "over", "late"};
-  static const int COL[] = {164, 194, 222, 249, 273, 296};
-  for (int c = 0; c < 6; c++) gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, COL[c], 90, "%s", HEAD[c]);
-  float y = 104;
+  if (page_frames)
+    gfx_text(FONT_SMALL, ST_RED, AL_LEFT, SAFE_X, 82, "L page drawn on %d frames: run again", page_frames);
+  static const char *const HEAD[] = {"n", "avg", "max", "late", "rsp", "load"};
+  static const int COL[] = {139, 170, 206, 236, 267, 296};
+  for (int c = 0; c < 6; c++) gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, COL[c], 96, "%s", HEAD[c]);
+  float y = 110;
   for (int i = 0; i < PLACES; i++) {
     const Meter *r = &place[i];
     if (!r->frames) continue;
     float f = (float)r->frames;
     const char *name = i == PLACE_INVENTORY ? "inventory" : room_name(i < PLACE_CORRIDOR ? i : -1);
     if (!strncmp(name, "The ", 4)) name += 4;            // the columns need the room
-    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, y, "%s", name);
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, y, "%.13s", name);
     gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[0], y, "%d", r->frames);
-    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[1], y, "%.1f", (double)(r->work_sum / f));
-    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[2], y, "%.1f", (double)(r->ms_sum / f));
-    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[3], y, "%.0f", (double)meter_pct(r->buf_sum, r->period_sum));
-    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[4], y, "%d", r->over);
-    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[5], y, "%d", r->late);
+    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[1], y, "%.1f", (double)(r->ms_sum / f));
+    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[2], y, "%.1f", (double)r->ms_max);
+    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[3], y, "%d", r->late);
+    gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[4], y, "%.1f", (double)(r->rsp_sum / maxi(1, r->rsp_n)));
+    if (has_load(r))
+      gfx_text(FONT_SMALL, ST_WHITE, AL_RIGHT, COL[5], y, "%.0f", (double)meter_pct(r->buf_sum, r->period_sum));
+    else gfx_text(FONT_SMALL, ST_GREY, AL_RIGHT, COL[5], y, "n/a");
     y += 12;
   }
+}
+
+// All that a measured frame carries unless L asks for more: enough to see that
+// the run is going and whether the core reports the RDP's load.
+static void draw_bench_line(void)
+{
+  if (!held.frames) return;
+  if (has_load(&held))
+    gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, 185, SAFE_Y, "#%d load %.0f%%", held_no,
+             (double)meter_pct(held.buf_sum, held.period_sum));
+  else gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, 185, SAFE_Y, "#%d load n/a", held_no);
 }
 #endif
 
@@ -1078,7 +1392,8 @@ static void draw(void)
     scene_draw(&world, anim_time);
     fx_draw_world();
     render(false);
-    if (state == GS_PLAY) fx_draw_2d();   // floating numbers belong to play, not to menus
+    if (state == GS_PLAY) fx_draw_2d(true);   // floating numbers belong to play, not to menus
+    else if (state == GS_DEAD || state == GS_VICTORY) fx_draw_2d(false);   // the dust of a fall still settles
     if (state == GS_PLAY) { if (HUD) hud_draw(&world); }
     else if (state == GS_INVENTORY) ui_inventory_draw(&world);
     else if (state == GS_DEAD) ui_death_draw(&world, state_frames);
@@ -1088,13 +1403,14 @@ static void draw(void)
   if (savefile_indicator()) {
     int style = (frame_no / 8) & 1 ? ST_GREY : ST_WHITE;
     if (state == GS_INVENTORY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, SAFE_B - 12, "Saving");
-    else if (state == GS_PLAY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, SAFE_Y + 13, "Saving");   // clear of the vitals plate
+    else if (state == GS_PLAY) gfx_text(FONT_SMALL, style, AL_RIGHT, SAFE_R, hud_notice_y(), "Saving");   // under the depth, or under a banner there
     else gfx_text(FONT_SMALL, style, AL_LEFT, SAFE_X, SAFE_Y, "Saving");
   }
 #if BENCH
   if (state == GS_DEAD || state == GS_VICTORY) draw_summary();
+  else if (perf_page == 1) draw_held();
   else if (perf_page == 2) draw_perf();
-  else draw_held();
+  else draw_bench_line();
 #else
   if (perf_page == 1) draw_held();
   else if (perf_page == 2) draw_perf();
@@ -1110,6 +1426,11 @@ int main(void)
   debug_init_usblog();
   dfs_init(DFS_DEFAULT_LOCATION);
   joypad_init();
+#if BENCH
+  // Registered before anything starts the RSP queue: handlers run newest first,
+  // so this one runs after the queue's own has counted the syncpoint.
+  register_SP_handler(rsp_collect);
+#endif
 #if VALIDATE
   // Before gfx_init() so the validator sees every RDP command from the first.
   rdpq_init();
@@ -1131,6 +1452,11 @@ int main(void)
          "floor_fast=%d vi_dedither=%d level_lights=%d hud=%d bench=%d validate=%d\n",
          get_memory_size() / 1024, is_memory_expanded() ? 1 : 0, heap.total / 1024, heap.used / 1024,
          savefile_type_name(), AUTOPLAY, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, BENCH, VALIDATE);
+
+#if SHOTS
+  memset(best, 0xFF, sizeof best);             // NO_STRIP
+  memset(best_contact, 0xFF, sizeof best_contact);
+#endif
 
   open_title();
   uint64_t frame_start = get_ticks();
@@ -1164,6 +1490,9 @@ int main(void)
     } else
 #endif
     gfx_end();
+#if BENCH
+    rsp_mark(render_end_ticks - render_ticks + begin_ticks);
+#endif
 
     // Frame time is the whole period, limiter included, so a dropped frame
     // shows up in it; CPU time leaves out the render call and its waiting.

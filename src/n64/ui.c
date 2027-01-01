@@ -531,7 +531,7 @@ void ui_death_draw(const World *w, int frames)
   snprintf(line, sizeof(line), "Kills %lu   Time %s", (unsigned long)w->kills, time);
   fading_line(FONT_BIG, ST_WHITE, a, 112, line);
   fading_line(FONT_SMALL, ST_GOLD, a, 138, "Your level and gear are kept");
-  if (frames > DEATH_HOLD + DEATH_FADE)
+  if (frames > END_SCREEN_LOCK)
     gfx_text(FONT_BIG, (frames / 16) & 1 ? ST_GOLD : ST_WHITE, AL_CENTER, CX, 184, "A  Rise again");
 }
 
@@ -554,6 +554,6 @@ void ui_victory_draw(const World *w, int frames)
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 126, "Kills %lu", (unsigned long)w->kills);
   gfx_text(FONT_BIG, ST_WHITE, AL_CENTER, CX, 146, "Damage taken %lu", (unsigned long)w->damage_taken);
   gfx_text(FONT_BIG, ST_TEAL, AL_CENTER, CX, 170, "Next: Depth %d", mini(w->depth + 1, DEPTH_CAP) + 1);
-  if (frames > 60)
+  if (frames > END_SCREEN_LOCK)
     gfx_text(FONT_BIG, (frames / 16) & 1 ? ST_GOLD : ST_WHITE, AL_CENTER, CX, 194, "A  Descend");
 }

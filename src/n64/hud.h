@@ -17,6 +17,12 @@ void hud_reset(const World *w);                      // new run
 void hud_event(const World *w, const Event *e);      // feed every simulation event
 void hud_tick(const World *w);                       // once per simulation tick
 void hud_draw(const World *w);                       // after fx_draw_2d
+// Where the "Saving" note (right aligned on SAFE_R) goes during play: under the
+// depth label, or under a banner that has taken the top right.
+float hud_notice_y(void);
+// Centre and top edge of an enemy's health bar on screen; false when its body is
+// off the screen and no bar is drawn. Damage numbers can stand over this.
+bool hud_enemy_bar_pos(const Enemy *e, float *sx, float *sy);
 
 // Shared 2D helpers for the menu screens.
 int hud_text_width(int font, const char *text);      // pixels

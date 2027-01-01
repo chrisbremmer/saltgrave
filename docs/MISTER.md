@@ -58,9 +58,10 @@ Finding the limiting processor (benchmark ROMs)
 
 The normal ROM caps at 30 fps, so it cannot show how much room is left. The
 benchmark ROM plays one fixed fight by itself, with no cap, ignores and never
-writes the save, and stops on a summary until reset. Do not touch the
-controller while it runs. It plays faster than the real game whenever frames
-take under 33 ms; that is expected.
+writes the save, and stops on a summary until reset. It plays faster than the
+real game whenever frames take under 33 ms; that is expected. While it plays it
+draws only one short line at the top: the number of the last five-second window
+and its `load` (or `load n/a`).
 
 Build five ROMs (each about a minute):
 
@@ -72,46 +73,73 @@ Build five ROMs (each about a minute):
 | 4 | `./build.sh BENCH=1 VI_DEDITHER=0` | `saltgrave-bench-vi0.z64` | Video output memory bandwidth |
 | 5 | `./build.sh BENCH=1 HUD=0` | `saltgrave-bench-hud0.z64` | 2D overlay cost |
 
-- [ ] First boot of run 1: the page at the top changes every 5 seconds. Check
-      that its `load` figure is a percentage that differs between a quiet room
-      and a fight. If it says `load n/a`, the core does not provide the RDP
-      counters: then trust only the period times and the differences between runs.
-- [ ] Every run: photograph the final summary. It is the main comparison,
-      because each place covers the same game frames in all five runs.
-- [ ] Run 1 also: photograph the page in the Sluice, in the largest fights, in
-      the boss's second phase and in the inventory.
+- [ ] First boot of run 1: the line at the top changes every 5 seconds. Check
+      that `load` is a percentage that differs between a quiet room and a
+      fight. If it says `load n/a`, the core does not provide the RDP counters:
+      then trust only the period and `rsp` times and the differences between runs.
+- [ ] Every run: leave the controller alone and photograph the final summary.
+      It is the main comparison, because each place covers the same game frames
+      in all five runs. A red "L page drawn" line means a page was on while it
+      measured: run it again.
+- [ ] Run 1, a second time: press L for the five-second page (again for the
+      single-frame page) and photograph it in the Sluice, in the largest fights,
+      in the boss's second phase and in the inventory. Drawing a page costs time,
+      so do not use this pass's summary.
 - [ ] Runs 3 and 4: also photograph the picture itself (floor joints, HUD text).
 
-What the fields mean:
+What the fields mean (all times in milliseconds):
 
-- `work`: CPU time plus RDP busy time, an estimate of what the frame would
-  take. It contains no RSP time and overstates when the two overlap.
-- `period`: real time between frames. The display only swaps on a vertical
-  blank, so single frames land on 16.7, 33.4 or 50 ms.
-- `over33`: frames whose work exceeds 33.3 ms. `late`: periods over 41.7 ms, a
-  missed 30 fps beat.
+- `period`: how long the game loop took, frame to frame, as the CPU saw it.
+  This is the figure that decides. It is not rounded to vertical blanks: with
+  three framebuffers the CPU runs ahead of the display.
+- `late`: frames whose period exceeded 34.5 ms.
+- `over33`: frames whose `work` exceeded 33.3 ms. It is an upper bound: never a
+  miss by itself.
+- `work`: CPU time plus RDP busy time. It adds two processors that run side by
+  side, so it overstates, and it contains no RSP time.
+- `cpu`: the loop without the render call. It leaves out the CPU work inside
+  that call.
+- `rdr` (the L page only): the render call. It includes waiting for room in the
+  RSP's command queue, so it is not CPU time.
+- `rsp`: from the time the RSP could start on a frame to the time it finished
+  that frame's last command. An upper bound: it includes the RSP waiting for
+  the RDP or for the CPU to send more, and audio mixed in between. Well under
+  33 means the RSP is not the limit.
 - `load`: RDP buffer-busy time over the period. `span` includes idle time and
-  `period` of the RDP clock is only the sample length: never conclude from
-  those two alone.
+  the RDP clock's `period` is only the sample length: never conclude from those
+  two alone.
+
+Audio is mixed at a fixed rate in real time, so a run faster than 30 fps
+carries a little less of it in each frame than the real game does.
 
 Reading run 1 (rules of thumb from the hardware review, not measurements):
 
-- No place has `over33` or `late` frames: 30 fps holds; stop there.
-- `load` above about 80%: the RDP is the limit.
-- Period over 33 ms with `cpu` plus `rdr` near or above 30 ms: the CPU.
-- Period over 33 ms with `load` under about 60% and `cpu` under about 25 ms:
-  the RSP, by elimination.
+- Every place has a mean period of 33.4 ms or less and `late` is essentially
+  zero: 30 fps holds; stop there. A few late frames in thousands can be jitter
+  from the CPU running ahead. Check the `max` column for how bad the worst was.
+- `load` above about 80% where the period is over 33 ms: the RDP is the limit.
+- Period over 33 ms with `load` well under 100%: suspect the CPU or the RSP.
+  `rsp` near the period with `cpu` well under it points to the RSP; `rsp` well
+  under the period points to the CPU. Confirm with run 2. Do not use `rdr` to
+  decide.
 
-Reading runs 2 to 5 against run 1:
+Reading runs 2 to 5 against run 1, comparing period (`avg`, `max` and `late`):
 
-- Run 2: worst times fall by more than about 2 ms: RSP vertex work is a limit.
-- Run 3: times or load fall: RDP fill is a limit; check the floor joints on
+- Run 2: only differs while more than two dynamic lights are on (the boss fight
+  and spells), so read it in the chancel's row. Periods or `rsp` fall by more
+  than about 2 ms: RSP vertex work is a limit.
+- Run 3: period or `load` fall: RDP fill is a limit; check the floor joints on
   the real picture before adopting it.
-- Run 4: note both the time and the picture.
-- Run 5: a large drop in `cpu` or `hud`: the HUD should be batched.
+- Run 4: note both the period and the picture.
+- Run 5: a large drop in period: the HUD should be batched. The summary has no
+  HUD column; the `hud` time is on the five-second page.
 
-The same 5-second page is in the normal ROM on L (press again for the
-single-frame page).
+A pass on the MiSTer is strong evidence, not proof, for an original console:
+the core is a reimplementation.
+
+The normal ROM has the five-second page on L too (press again for the
+single-frame page), without the `rsp` figure and with `late` counted from
+41.7 ms, because its periods are capped.
 
 Saves
 

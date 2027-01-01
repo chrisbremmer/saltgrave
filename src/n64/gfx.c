@@ -326,11 +326,13 @@ void gfx_render_world(void (*draw_level)(void))
   static const uint8_t black[4] = {0, 0, 0, 0xFF};
   // Characters get a warm key from over the camera's left shoulder and a cold
   // rim from behind and to the right, so their outlines lift off the dark floor.
-  static const uint8_t ambient[4] = {92, 86, 104, 0xFF};
-  static const uint8_t key[4] = {176, 150, 118, 0xFF};
-  static const uint8_t rim[4] = {127, 184, 255, 0xFF};
+  // The rim comes from well behind: only the edge turned away from the key
+  // catches it, against a lower ambient, so it shows as an edge and not a fill.
+  static const uint8_t ambient[4] = {76, 72, 94, 0xFF};
+  static const uint8_t key[4] = {220, 188, 148, 0xFF};
+  static const uint8_t rim[4] = {96, 176, 255, 0xFF};
   T3DVec3 key_dir = {{-0.10f, 0.80f, 0.60f}};
-  T3DVec3 rim_dir = {{0.62f, 0.34f, -0.71f}};   // wide enough to show from the camera
+  T3DVec3 rim_dir = {{0.16f, 0.22f, -0.96f}};   // behind and to screen-right
   t3d_vec3_norm(&key_dir);
   t3d_vec3_norm(&rim_dir);
 
@@ -366,6 +368,12 @@ void gfx_render_world(void (*draw_level)(void))
     lit_n = 2;
   }
 #endif
+  // On the paving the hero's glow is held back a quarter: figures are to be the
+  // lightest things on it, his own feet included.
+  if (light_n > 0) {
+    uint8_t soft[4] = {lights[0].color[0] * 3 / 4, lights[0].color[1] * 3 / 4, lights[0].color[2] * 3 / 4, 0};
+    t3d_light_set_point(0, soft, &lights[0].pos, lights[0].size, false);
+  }
   t3d_light_set_count(lit_n);
   t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
   t3d_matrix_push_pos(1);

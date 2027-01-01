@@ -57,19 +57,45 @@ def move_of(name):
     """m-<move>-<n> -> <move>"""
     return name[2:name.rindex("-")]
 
+def attempt_order(name, strips):
+    """Motion strips in the order they were taken; stills keep theirs."""
+    if not name.startswith("m-"):
+        return (0, 0, "")
+    info = strips.get(move_of(name), {})
+    return (int(info.get("run", 0)), int(info.get("tick", 0)), move_of(name))
+
+FAULTS = {"hud": "under the HUD", "sweep": "a Cinder Sweep over it", "hero-near": "the hero within 3 m",
+          "off-screen": "starts partly off the screen", "short-charge": "the charge is not seen running",
+          "left-water": "leaves the water"}
+
 def parse_log(path, strips=None):
-    """Returns the frames. STRIP lines (motion captures) are gathered in `strips`."""
+    """Returns the frames. STRIP lines (motion captures) are gathered in `strips`.
+
+    A move may be attempted several times: a later attempt that is not dropped
+    replaces the earlier one (the ROM only lets a better one finish)."""
     strips = {} if strips is None else strips
     frames, name, size, parts = [], None, None, []
+    kept = {}                                   # move -> (info, frames) set aside by a new attempt
+
+    def aside(move):
+        """Take the attempt in progress out of `frames` and `strips`."""
+        mine = [f for f in frames if f[0].startswith("m-") and move_of(f[0]) == move]
+        frames[:] = [f for f in frames if not (f[0].startswith("m-") and move_of(f[0]) == move)]
+        return strips.pop(move, {}), mine
+
     with open(path, "r", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
             if line.startswith("STRIP "):
                 words = line.split(" ")
                 if words[1] == "drop":                   # interrupted: a later one replaces it
-                    frames = [f for f in frames if not (f[0].startswith("m-") and move_of(f[0]) == words[2])]
-                    strips.pop(words[2], None)
+                    aside(words[2])
+                elif words[1] == "done":
+                    strips.setdefault(words[2], {})["faults"] = words[3].split("=")[1]
                 elif words[1] in ("start", "contact", "missing"):
+                    if words[1] == "start":
+                        info, mine = aside(words[2])
+                        if mine: kept[words[2]] = (info, mine)
                     info = strips.setdefault(words[2], {})
                     fields = dict(w.split("=") for w in words[3:])
                     if words[1] == "start": info.update(fields)
@@ -89,6 +115,11 @@ def parse_log(path, strips=None):
                 else:
                     print("skipping %s: %d bytes, expected %d" % (name, len(blob), size[0] * size[1] * 2))
                 name = None
+    for move, (info, mine) in kept.items():     # unless a later attempt stayed
+        if not any(f[0].startswith("m-") and move_of(f[0]) == move for f in frames):
+            strips[move] = info
+            frames += mine
+    frames.sort(key=lambda f: attempt_order(f[0], strips))
     return frames
 
 def upscale2(rows):
@@ -136,7 +167,7 @@ def main_motion(frames, strips, out):
     for name, rows in frames:
         move = move_of(name)
         if move not in moves: moves[move] = []; order.append(move)
-        moves[move].append(upscale2(rows))
+        moves[move].append(rows if len(rows[0]) == W * 3 else upscale2(rows))   # whole frames stay 1x
     index = []
     for move in order:
         tiles = moves[move]
@@ -160,9 +191,13 @@ def main_motion(frames, strips, out):
         line += " (x%s), starts run %s tick %s" % (step, info.get("run", "?"), info.get("tick", "?"))
         if "frame" in info:
             line += ", lands on frame %s (tick %s)" % (info["frame"], info["landed"])
+        if info.get("faults", "none") != "none":
+            line += "; NOT CLEAN, best of the run: " + ", ".join(FAULTS.get(f, f) for f in info["faults"].split(","))
+        elif "faults" not in info:
+            line += "; INCOMPLETE: the run ended first"
         index.append(line)
     for move, info in strips.items():
-        if info.get("missing"):
+        if info.get("missing") and move not in moves:
             index.append("motion-%s.png: MISSING, no subject passed the tests in this run" % move)
     open(os.path.join(out, "index.txt"), "w").write("\n".join(index) + "\n")
     print("%d moves, %d frames -> %s" % (len(order), len(frames), out))

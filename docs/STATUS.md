@@ -1,6 +1,6 @@
 # Status
 
-Last updated 2026-12-31. Milestone: first playable vertical slice.
+Last updated 2027-01-01, after art pass 6. Milestone: first playable vertical slice.
 
 Everything below was measured in the ares emulator (v148) on a Mac. **ares is
 not timing-accurate, and the game has not run on a MiSTer or a console.**
@@ -40,10 +40,10 @@ assume the right hand grip; this is the first thing to confirm in play.
 | --- | --- |
 | Host tests (`make -f tests/Makefile`) | 37,753 checks, 0 failed, with address and undefined-behaviour sanitizers |
 | Builds (`./build.sh`, `AUTOPLAY=1`, `SHOTS=1`, `SHOTS=2`, `BENCH=1`) | Zero warnings with `-Werror` |
-| RDP validator over the fixed tour (`scripts/shots.sh --validate`) | No messages |
+| RDP validator over the fixed tour (`scripts/shots.sh --validate`) | **Two messages in one frame** on the final code of art pass 6 ("tile 0 is CI, but TLUT mode was not activated", on two glyph rectangles at the top right near tick 3,000, around the inventory opening). The same tour on the merge before the integrator's last fixes gave none. Cause not found |
 | Benchmark ROM in ares, 4 MB | Plays the fixed run to its summary page; same outcome as the capture run |
 | Self-playing ROM in ares, 8 MB | Clears all five rooms and the boss, repeatedly |
-| Self-playing ROM in ares, 4 MB (`--4mb`) | Boots, loads the save, full run to victory at depth 1 |
+| Self-playing ROM in ares, 4 MB (`--4mb`) | Boots, loads the save, full run to victory at depth 2 (level 14 to 16, 135 kills) |
 | Save and load | Victory, emulator restart, `LOAD ok` with the right level and next depth |
 | Screenshot tour (`scripts/shots.sh`) | Same run every time; all screens reached |
 
@@ -67,19 +67,23 @@ unknown until someone plays it.
 
 | Measure | Value |
 | --- | --- |
-| ROM size | 1,392,640 bytes (1.33 MB of the 16 MB target) |
-| Heap in use, peak | 1,654 KB in 4 MB mode (3,206 KB available) |
-| Frame rate | 30.0 fps in all 53 five-second samples of a 4 MB run (first run to victory, depth 0, then the start of depth 1). One frame in the run missed its 30 fps beat; deeper runs were not measured |
+| ROM size | 1,425,408 bytes (1.36 MB of the 16 MB target) |
+| Heap in use, peak | 1,649 KB in 4 MB mode (3,176 KB in the heap) |
+| Frame rate | 30.0 fps in 56 of 57 five-second samples of a 4 MB run at depth 2; one sample read 28.9. An emulator number: ares charges little for fill, so this says nothing about a console |
 | Where the frame goes (4 MB run, averages in play) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
-| 2D calls per frame | About 12 texts and 83 rectangles in play |
-| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,396, 95% of frames below 5,000, highest 5,699, none over the 6,500 budget. The 4 MB self-played run peaked at 5,837 |
-| Level mesh | 6,864 triangles, built in about 0.55 to 0.65 s |
+| 2D calls per frame | About 12 texts and 21 to 24 rectangles in play (83 before the vitals plate became one sprite) |
+| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,476, 95% of frames below 5,250, highest 5,880, none over the 6,500 budget. **A 4 MB self-played run at depth 2 went over it**: mean 3,771, 95% below 6,000, highest 7,093, 95 of 8,346 frames over 6,500 |
+| Level mesh | 6,888 triangles, built in about 0.7 to 0.85 s with other captures running on the same Mac (0.55 to 0.65 s before) |
 | Enemies alive at once | Up to 7 |
 | Worst single frame | About 0.6 s when a new run builds its level |
 | Benchmark ROM (no frame cap) | CPU work 9 to 12 ms a frame by place, worst 22 ms. ares reports no RDP load, so this says nothing about the graphics processor |
 
 The art bible's budget is 4,500 triangles typical and 6,500 peak. The fixed
-run now stays inside both; a deeper run with more enemies has not been counted.
+run at depth 0 stays inside the peak but its mean is now 3,476. The first
+deeper run to be counted, depth 2 with 135 kills, passed the peak in about 1%
+of its frames. No depth-2 count exists from before art pass 6, so how much of
+that is the pass (it added about 180 to the fixed run's peak) and how much is
+the depth is not known.
 
 The 2D overlay is now recorded and handed to the graphics processor in one
 piece, so the CPU no longer waits while drawing the HUD. In the emulator the
@@ -95,21 +99,24 @@ to read it are in `docs/MISTER.md`.
 
 ## Known issues
 
-- The art does not yet meet `docs/ART_BIBLE.md`. The latest review in `docs/REVIEWS.md` says "partly" (about 73% in quiet rooms, 57% in combat, animation about half), and it judged the pass before this one. Art pass 5 has been checked only by the integrator.
+- The art does not yet meet `docs/ART_BIBLE.md`. Review 7 in `docs/REVIEWS.md` judged art pass 6 and says "partly": quiet rooms 75%, combat 65%, menus 81%, motion about 60%. It lists what the pass made worse: the hero's cape reads as a stiff board, the Prior's new waist fold reads as a hinged lid, the hero's hurt reel reads as a dive, and the faded HUD reads as mud. The integrator's last fixes (`pass19`, `motion7`) have not been seen by a critic.
 - Animation and effects have been judged from sampled and every-tick strips (`scripts/shots.sh --motion`), not yet by a person playing. The drawn turn now eases over a few ticks; whether that feels laggy on a controller is untested.
+- The RDP validator reports two text glyphs drawn without the palette mode in one frame of the fixed tour (see Tests). Unexplained: it may be a real one-frame fault in two characters of a pickup line, or the validator reading the 2D overlay block while it is recorded again. Nothing wrong was seen in the captured frames.
 - A hitch of about 0.6 s when a run starts. Sound is fed during it, which has not been listened to.
 - The level is drawn with full anti-aliasing to avoid ragged floor joints; its cost on hardware is unknown. Floors skip the Z compare to win some of it back.
 - Telegraph shapes repeat rule constants (reach, lock ticks, radii) in `src/n64/scene.c`; if the rules change they drift until the rules expose them.
 - Telegraph and loot markers over the pool float about 0.2 m above the lowered water.
 - Merged damage numbers pick the nearest enemy of the same kind, so in a tight crowd a hit can be added to a neighbour's number.
 - The inventory stat block is tight: a three-digit Armor value would nearly touch its label.
-- The brute's charge lane is 1.9 m wide because that is what the rules hit; a narrower lane needs a rules change and a host test.
-- The brute's swipe has not been seen clearly in a strip: Cinder Sweep covers it in the captured one.
-- Husks wading in the pool are still hard to see; the skill icons can cover a fighter at the bottom right; a damage number on the hero can land on a pickup line.
-- The spitter's corpse is a flat shape.
-- The vitals plate at the top left never fades, so a fighter behind it is hidden.
-- The pool is a straight-edged rectangle, and the edge of the world still shows as flat dark wedges in places.
+- The brute's charge lane is now as wide and as long as the rules hit (2.8 m across, the run plus the hit radius). Its blended fill was estimated at about 17,000 pixels, over the 12,000 the hardware reviewer accepted; the fill was lightened afterwards but its area was not.
+- The brute's and the spitter's hit reactions have no strip of their own, and `enemy-wade` does not show wading well.
+- Damage numbers still land on the hero, on the vitals plate and on the Prior's mitre, and float detached above a husk's health bar.
+- The spitter's corpse looks like a live spitter. On an end screen the rules' clock stops, so a corpse that was still falling stays as it was.
+- The vitals plate, skill boxes and boss bar fade to about 40% when a body is under them. The critic found the faded state hard to read, and the fade has not been watched live for flicker.
+- The pool is a straight-edged rectangle (slabs added to break it were removed: figures waded through them), and the edge of the world still shows as flat dark wedges in places.
 - Walls on the camera side can still hide the hero in places; there is no cut-away.
+- The camera now moves toward the Prior by up to about 2 m and zooms a little during his attacks. Whether that helps or disorients needs a person playing.
+- Per-chunk light counts for the level (hardware finding H4) and the full-screen blends of the inventory and end screens (H9) are not done.
 - No arrows for threats outside the view.
 - The level layout is fixed; only encounters and loot vary between runs.
 - One save slot.
@@ -117,7 +124,8 @@ to read it are in `docs/MISTER.md`.
 
 ## Not verified
 
-- Anything on a MiSTer or an original console: boot, picture, frame rate, saves. The benchmark ROMs have only run in ares.
+- Anything on a MiSTer or an original console: boot, picture, frame rate, saves. The benchmark ROMs have only run in ares. The benchmark's new late-frame rule and RSP figure, and the reading rules in `docs/MISTER.md`, have never met a device; the L page was never opened by hand.
+- The authored character sheets, the thin cape and stole detail and the red-orange warnings through the console's video filter.
 - Play with a physical controller, and readability on a television.
 - The recorded 2D overlay, the new typefaces through the video filter, and audio during the level build, on real hardware.
 - Input latency now that the CPU can run a frame ahead of the graphics processor.

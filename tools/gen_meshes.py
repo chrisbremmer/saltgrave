@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meshlib import Mesh, rgb, mix, scale_col, write_c  # noqa: E402
+import art_hero  # noqa: E402
 
 MESHES = []   # (NAME, Mesh)
 RIGS = []     # (NAME, [(PART, MESH_NAME, parent PART or None, pivot)])
@@ -69,13 +70,31 @@ def both(mesh, fn):
 # The Ashwarden: a hooded ember-knight. Crimson cloth over dark steel, a face
 # lost in the hood but for two coals, and a blade that burns from within.
 # ---------------------------------------------------------------------------
+def _texel(region, u, v):
+    """Texel coordinates of (u, v) in one area of the hero's sheet."""
+    x0, y0, w, h = art_hero.REGIONS[region]
+    return (x0 + 1 + min(1.0, max(0.0, u)) * (w - 2), y0 + 1 + min(1.0, max(0.0, v)) * (h - 2))
+
+
+def _skin(mesh, region, project, wrap=False):
+    """Lay one area of the hero's sheet over a mesh: project(point) -> (u, v).
+    With `wrap`, u runs round the part and a face across the join is not
+    stretched back over the whole area."""
+    for f in mesh.faces:
+        uv = [project(p) for p in f[0]]
+        if wrap and max(u for u, _ in uv) - min(u for u, _ in uv) > 0.5:
+            uv = [(u + 1.0 if u < 0.5 else u, v) for u, v in uv]
+        f[3] = [_texel(region, u, v) for u, v in uv]
+    return mesh
+
+
 def build_player():
     cloth, cloth_dk, cloth_hi = rgb('a3261a'), rgb('4a0f0d'), rgb('d2452c')
     steel, steel_dk, steel_hi = rgb('8b93a2'), rgb('474d5a'), rgb('d3d9e2')
     leather, leather_dk, gold = rgb('4a3324'), rgb('2a1c15'), rgb('e0b04a')
     void, coal = rgb('0a0606'), rgb('ffe890')
 
-    torso = Mesh('metal')
+    torso = Mesh('hero_art')
     torso.loft([((0, -0.03, 0), (0.200, 0.150), front(steel_dk, cloth)),
                 ((0, 0.14, 0), (0.215, 0.160), front(steel, cloth_hi)),
                 ((0, 0.30, 0.01), (0.275, 0.195), front(steel_hi, rgb('ffd27a'))),   # tabard mark
@@ -83,11 +102,14 @@ def build_player():
                 ((0, 0.50, 0.0), (0.130, 0.115), steel_dk)], n=8, sq=0.86)
     torso.loft([((0, 0.47, 0), (0.150, 0.130), gold),                          # gorget
                 ((0, 0.56, 0), (0.120, 0.110), steel_dk)], n=8, cap1=False)
+    _skin(torso, 'plate', lambda p: (0.5 + p[0] / 0.56, (0.52 - p[1]) / 0.55))
     for sx in (-1, 1):                                                         # pauldrons
-        torso.dome((sx * 0.350, 0.385, 0.0), (0.200, 0.165, 0.195), steel_hi, steel, n=6, steps=2)
-        torso.dome((sx * 0.362, 0.375, 0.0), (0.222, 0.050, 0.216), gold, gold, n=6, steps=1)
+        plates = Mesh('hero_art')
+        plates.dome((sx * 0.350, 0.385, 0.0), (0.200, 0.165, 0.195), steel_hi, steel, n=6, steps=2)
+        plates.dome((sx * 0.362, 0.375, 0.0), (0.222, 0.050, 0.216), gold, gold, n=6, steps=1)
+        torso.add(_skin(plates, 'pauldron', lambda p: (0.5 + (p[0] - sx * 0.355) / 0.44, 0.5 + p[2] / 0.43)))
 
-    hips = Mesh('cloth')
+    hips = Mesh('hero_art')
     hips.loft([((0, -0.05, 0), (0.215, 0.165), leather_dk),                    # belt
                ((0, 0.05, 0), (0.220, 0.168), leather)], n=8, sq=0.86, cap1=False)
     hips.box((-0.055, -0.045, 0.150), (0.055, 0.045, 0.185), gold)             # buckle
@@ -97,8 +119,9 @@ def build_player():
                ((0, -0.02, 0), (0.212, 0.162), front(cloth, cloth_hi, cloth))], n=8, cap1=False)
     hips.loft([((0, -0.02, 0), (0.160, 0.120), leather_dk),                    # pelvis under the skirts
                ((0, -0.20, 0), (0.150, 0.115), leather_dk)], n=6, cap0=True, cap1=False)
+    _skin(hips, 'weave', lambda p: (0.5 + math.atan2(p[0], p[2]) / (2 * math.pi), (0.06 - p[1]) / 0.47), wrap=True)
 
-    head = Mesh('cloth')
+    head = Mesh('hero_art')
     head.loft([((0, -0.04, -0.01), (0.215, 0.185), cloth_dk),                  # cowl over the shoulders
                ((0, 0.02, 0.0), (0.150, 0.140), cloth),
                ((0, 0.08, 0.0), (0.185, 0.185), front(cloth, void)),
@@ -106,6 +129,17 @@ def build_player():
                ((0, 0.29, -0.010), (0.185, 0.205), front(cloth_hi, mix(void, cloth, 0.5))),
                ((0, 0.36, -0.045), (0.110, 0.130), cloth),
                ((0, 0.42, -0.110), (0.0, 0.0), cloth_dk)], n=8, cap1=False)
+    # u runs round the hood with the back at the middle of the area; the seam is on the face.
+    _skin(head, 'hood', lambda p: ((math.atan2(p[0], p[2] + 0.02) / (2 * math.pi)) % 1.0, (0.40 - p[1]) / 0.44), wrap=True)
+    crest = Mesh('hero_art')                                                   # an iron fin over the crown
+    ridge_pts = [(0.225, 0.150), (0.365, 0.075), (0.455, -0.060), (0.420, -0.175)]
+    foot_pts = [(0.235, 0.080), (0.330, 0.000), (0.375, -0.070), (0.330, -0.135)]
+    for k in range(3):
+        a, b = (0, ridge_pts[k][0], ridge_pts[k][1]), (0, ridge_pts[k + 1][0], ridge_pts[k + 1][1])
+        c, d = (0, foot_pts[k + 1][0], foot_pts[k + 1][1]), (0, foot_pts[k][0], foot_pts[k][1])
+        crest.poly([a, b, c, d], gold)
+        crest.poly([d, c, b, a], gold)
+    head.add(_skin(crest, 'plate', lambda p: (0.35, 0.05)))
 
     visor = Mesh(emissive=True)                                                # coals that burn in the hood
     for sx in (-1, 1):                                                         # slanted slits laid on the cowl
@@ -114,25 +148,27 @@ def build_player():
         visor.poly(slit if sx > 0 else slit[::-1], coal)
 
     def arm():
-        m = Mesh('cloth')
+        m = Mesh('hero_art')
         m.limb(0.28, 0.092, 0.075, cloth, cloth_dk, n=6)
-        return m
+        return _skin(m, 'weave', lambda p: (0.5 + p[0] / 0.24, -p[1] / 0.42))
 
     def forearm():
-        m = Mesh('metal')
+        m = Mesh('hero_art')
         m.limb(0.25, 0.072, 0.086, steel_dk, steel, n=6)
         m.loft([((0, -0.08, 0), (0.094, 0.094), steel_hi),                     # vambrace cuff
                 ((0, -0.03, 0), (0.084, 0.084), gold)], n=6, cap1=False)
         m.ellipsoid((0, -0.315, 0.005), (0.068, 0.075, 0.078), leather, leather_dk, n=6, m=3)
-        return m
+        return _skin(m, 'plate', lambda p: (0.5 + p[0] / 0.24, -p[1] / 0.40))
 
-    sword = Mesh('metal')
+    sword = Mesh('hero_art')
     sword.loft([((0, -0.13, 0), (0.024, 0.024), leather_dk),
                 ((0, 0.10, 0), (0.024, 0.024), leather)], n=5, cap0=True)
     sword.octa((0, -0.165, 0), (0.045, 0.05, 0.045), gold)
     sword.box((-0.17, 0.095, -0.035), (0.17, 0.145, 0.035), gold)
     for sx in (-1, 1):
         sword.spike((sx * 0.17, 0.12, 0), 0.10, 0.035, gold, rz=-sx * 70, n=4)
+
+    _skin(sword, 'plate', lambda p: (0.5 + p[0] / 0.6, (0.16 - p[1]) / 0.40))
 
     blade = Mesh(emissive=True, crease=30)
     edge, ridge, root, tip = rgb('ff5a10'), rgb('ffe9a0'), rgb('b02c08'), rgb('fff8dc')
@@ -145,18 +181,18 @@ def build_player():
                 ((0, 1.20, 0), (0.0, 0.0), tip)], n=4, phase=math.pi / 2, cap0=True, cap1=False, smooth=False)
 
     def thigh():
-        m = Mesh('leather')
+        m = Mesh('hero_art')
         m.limb(0.36, 0.108, 0.088, leather, leather_dk, n=6)
-        return m
+        return _skin(m, 'weave', lambda p: (0.5 + p[0] / 0.25, -p[1] / 0.50))
 
     def shin():
-        m = Mesh('metal')
+        m = Mesh('hero_art')
         m.limb(0.36, 0.090, 0.072, steel, steel_dk, n=6)
         m.dome((0, -0.04, 0.045), (0.070, 0.085, 0.060), steel_hi, steel, n=5, steps=2)       # knee cop
         m.ellipsoid((0, -0.415, 0.055), (0.082, 0.062, 0.155), leather, leather_dk, n=6, m=3)  # boot
-        return m
+        return _skin(m, 'plate', lambda p: (0.5 + p[0] / 0.22, -p[1] / 0.50))
 
-    cape = Mesh('cloth', crease=80)
+    cape = Mesh('hero_art', crease=80, ao=0.98)
     cols, rows, length = 4, 5, 1.02
     def cape_pt(i, j):
         u, t = i / cols, j / rows
@@ -168,14 +204,27 @@ def build_player():
         for i in range(cols):
             a, b, c, d = cape_pt(i, j), cape_pt(i + 1, j), cape_pt(i + 1, j + 1), cape_pt(i, j + 1)
             t0, t1 = j / rows, (j + 1) / rows
-            ember = rgb('f08a2c')
+            ember = rgb('ffa030')
             def outer(t):
-                c = mix(cloth_hi, cloth, min(1.0, t * 1.25))
-                return mix(c, ember, max(0.0, (t - 0.8) / 0.2) * 0.85)       # ember trim at the hem
+                c = mix(rgb('ff5a34'), rgb('e03c26'), min(1.0, t * 1.25))
+                return mix(c, ember, min(1.0, max(0.0, (t - 0.6) / 0.2)))            # ember trim at the hem
             o0, o1 = outer(t0), outer(t1)
             n0, n1 = scale_col(o0, 0.62), scale_col(o1, 0.62)
-            cape.poly([b, a, d, c], o0, cols=[o0, o0, o1, o1])                 # outer face (-Z)
-            cape.poly([a, b, c, d], n0, cols=[n0, n0, n1, n1])                 # lining
+            ua, ub = i / cols, (i + 1) / cols
+            uvs = [_texel('cape', ua, t0), _texel('cape', ub, t0), _texel('cape', ub, t1), _texel('cape', ua, t1)]
+            cape.poly([b, a, d, c], o0, cols=[o0, o0, o1, o1], uvs=[uvs[1], uvs[0], uvs[3], uvs[2]])  # outer face (-Z)
+            cape.poly([a, b, c, d], n0, cols=[n0, n0, n1, n1], uvs=uvs)        # lining
+    # The Warden's sign on the back: an ember flame, laid just proud of the cloth.
+    def mark(u, t):
+        x, y, z = cape_pt(u * cols, t * rows)
+        return (x, y, z - 0.035)
+    flame = [(0.50, 0.17), (0.66, 0.38), (0.62, 0.49), (0.50, 0.56), (0.38, 0.49), (0.34, 0.38)]
+    heart = mark(0.50, 0.43)
+    white = _texel('plate', 0.5, 0.03)
+    for k in range(6):
+        a, b = mark(*flame[k]), mark(*flame[(k + 1) % 6])
+        cape.poly([a, b, heart], rgb('ffb038'), cols=[rgb('ffa030'), rgb('ffa030'), rgb('fff0b0')],
+                  uvs=[white, white, white])
 
     rig('PL', [
         ('HIPS', hips, None, (0, 0.92, 0)),
@@ -197,59 +246,131 @@ def build_player():
 
 
 # ---------------------------------------------------------------------------
+# The three lesser enemies are each painted from one authored sheet
+# (tools/art_foes.py). skin() lays a mesh's faces flat onto a region of it.
+#   husk_art   face 0,0 32x32; chest 32,0 32x32; back 0,32 32x16;
+#              rags 32,32 32x16; skin 0,48 32x16; plain 32,48 32x16
+#   spit_art   shell 0,0 48x48; plain 48,0 16x16; legs 48,16 16x32;
+#              belly 0,48 48x16; lips 48,48 16x16
+#   brute_art  back 0,0 32x32; chest 32,0 32x32; limb 0,32 32x16;
+#              fist 32,32 16x16; plain 48,32 16x16; head plate 0,48 32x16;
+#              face 32,48 32x16
+# ---------------------------------------------------------------------------
+def skin(mesh, rect, axes='xy', where=None, box=None):
+    """Give the faces picked by where(normal) UVs that stretch their extent
+    (or `box` = (u0, u1, v0, v1) in metres) over `rect` = (x, y, w, h) texels.
+    An axis of y runs down the sheet from the top of the model."""
+    picked = []
+    for f in mesh.faces:
+        pts = f[0]
+        n = [0.0, 0.0, 0.0]
+        for i in range(len(pts)):                       # Newell: safe for slivers
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            n[0] += (a[1] - b[1]) * (a[2] + b[2])
+            n[1] += (a[2] - b[2]) * (a[0] + b[0])
+            n[2] += (a[0] - b[0]) * (a[1] + b[1])
+        l = sum(c * c for c in n) ** 0.5 or 1.0
+        if where is None or where([c / l for c in n]):
+            picked.append(f)
+    if not picked:
+        return mesh
+    ia, ib = 'xyz'.index(axes[0]), 'xyz'.index(axes[1])
+    if box is None:
+        us = [p[ia] for f in picked for p in f[0]]
+        vs = [p[ib] for f in picked for p in f[0]]
+        box = (min(us), max(us), min(vs), max(vs))
+    u0, u1, v0, v1 = box
+    x, y, w, h = rect
+    for f in picked:
+        uv = []
+        for p in f[0]:
+            s = min(1.0, max(0.0, (p[ia] - u0) / max(u1 - u0, 1e-6)))
+            t = min(1.0, max(0.0, (p[ib] - v0) / max(v1 - v0, 1e-6)))
+            if axes[1] == 'y':
+                t = 1.0 - t
+            uv.append((x + 0.5 + s * (w - 1), y + 0.5 + t * (h - 1)))
+        f[3] = uv
+    return mesh
+
+
+# ---------------------------------------------------------------------------
 # Brine Husk: a drowned pilgrim, bloated and salt-bleached, that lurches up
-# out of the flooded floor. Pale cold flesh so it reads against warm stone.
+# out of the flooded floor. Pale cold flesh so it reads against warm stone,
+# over sodden green rags that stand off the black water.
 # ---------------------------------------------------------------------------
 def build_husk():
-    flesh, flesh_dk, flesh_hi = rgb('a8c4a8'), rgb('5c7e6e'), rgb('d6ead0')
-    rust = rgb('4f9478')                                                  # verdigris
-    rag, rag_dk = rgb('1c2620'), rgb('111814')
-    bone, kelp, glow = rgb('e6e2cc'), rgb('24402c'), rgb('c8fff0')
+    flesh, flesh_dk, flesh_hi = rgb('b4d0b2'), rgb('6e9280'), rgb('e0f2d8')
+    rust = rgb('5aa888')                                                  # verdigris
+    rag, rag_dk = rgb('769458'), rgb('526e42')
+    bone, kelp, glow = rgb('f0ecd6'), rgb('3c6438'), rgb('c8fff0')
     void = rgb('0b1210')
+    face, chest, back = (0, 0, 32, 32), (32, 0, 32, 32), (0, 32, 32, 16)
+    rags, hide, plain = (32, 32, 32, 16), (0, 48, 32, 16), (32, 48, 32, 16)
 
-    body = Mesh('flesh')
-    body.loft([((0, -0.10, 0.0), (0.170, 0.130), flesh_dk),
-               ((0, 0.10, 0.01), (0.150, 0.120), front(flesh, flesh_dk)),
-               ((0, 0.32, 0.05), (0.215, 0.165), front(flesh, flesh_hi)),
-               ((0, 0.46, 0.10), (0.200, 0.150), flesh_hi),
-               ((0, 0.54, 0.13), (0.075, 0.075), flesh)], n=6, cap0=True)
-    body.loft([((0, -0.34, 0.0), (0.215, 0.175), rag_dk),                      # ragged wrap
-               ((0, -0.04, 0.0), (0.180, 0.140), rag)], n=6, cap1=False)
-    body.loft([((0, 0.47, 0.115), (0.105, 0.105), rust),                       # iron collar, gone green
+    body = Mesh('husk_art')
+    torso = Mesh('husk_art')
+    torso.loft([((0, -0.10, 0.0), (0.170, 0.130), flesh_dk),
+                ((0, 0.10, 0.01), (0.150, 0.120), front(flesh, flesh_dk)),
+                ((0, 0.32, 0.05), (0.215, 0.165), front(flesh, flesh_hi)),
+                ((0, 0.46, 0.10), (0.200, 0.150), flesh_hi),
+                ((0, 0.54, 0.13), (0.075, 0.075), flesh)], n=6, cap0=True)
+    box = (-0.19, 0.19, -0.04, 0.54)
+    skin(torso, chest, box=box)
+    skin(torso, back, where=lambda n: n[2] < -0.15, box=box)
+    body.add(torso)
+    wrap = Mesh('husk_art')
+    wrap.loft([((0, -0.34, 0.0), (0.225, 0.185), rag_dk),                     # ragged wrap
+               ((0, -0.03, 0.0), (0.185, 0.145), rag)], n=6, cap1=False)
+    body.add(skin(wrap, rags))
+    trim = Mesh('husk_art')
+    trim.loft([((0, 0.47, 0.115), (0.105, 0.105), rust),                       # iron collar, gone green
                ((0, 0.53, 0.130), (0.100, 0.100), scale_col(rust, 0.6))], n=6, cap1=False)
-    body.dome((-0.17, 0.40, 0.02), (0.090, 0.085, 0.090), bone, flesh_dk, n=5, steps=2)   # barnacles
-    body.dome((0.10, 0.36, -0.09), (0.075, 0.075, 0.075), bone, flesh_dk, n=5, steps=2)
+    trim.dome((-0.17, 0.40, 0.02), (0.090, 0.085, 0.090), bone, flesh_dk, n=5, steps=2)   # barnacles
+    trim.dome((0.10, 0.36, -0.09), (0.075, 0.075, 0.075), bone, flesh_dk, n=5, steps=2)
+    body.add(skin(trim, plain))
+    weed = Mesh('husk_art')
     for dx in (-0.07, 0.0, 0.08):                                              # kelp down the back
-        body.quad((dx - 0.035, 0.44, -0.07), (dx + 0.035, 0.44, -0.07),
+        weed.quad((dx - 0.035, 0.44, -0.07), (dx + 0.035, 0.44, -0.07),
                   (dx + 0.02, -0.05, -0.19), (dx - 0.02, -0.05, -0.19), kelp)
+    body.add(skin(weed, rags))
 
-    head = Mesh('flesh')
+    head = Mesh('husk_art')
     head.ellipsoid((0, 0.125, 0.02), (0.140, 0.160, 0.160), flesh_hi, flesh, n=6, m=4)
-    head.ellipsoid((0, -0.02, 0.075), (0.085, 0.055, 0.085), flesh_dk, void, n=5, m=2)    # slack jaw
-    for sx in (-1, 1):
-        head.box((sx * 0.058 - 0.040, 0.085, 0.112), (sx * 0.058 + 0.040, 0.160, 0.150), void, skip='z')
-        head.box((sx * 0.058 - 0.022, 0.100, 0.150), (sx * 0.058 + 0.022, 0.145, 0.160), glow, skip='z')
+    skin(head, hide)
+    skin(head, face, where=lambda n: n[2] > 0.15, box=(-0.125, 0.125, -0.03, 0.27))
+    jaw = Mesh('husk_art')
+    jaw.ellipsoid((0, -0.025, 0.075), (0.085, 0.055, 0.085), void, flesh_dk, n=5, m=2)    # slack jaw
+    head.add(skin(jaw, hide))
+    eyes = Mesh('husk_art')
+    for sx in (-1, 1):                                                         # pinpricks in the sockets
+        eyes.quad((sx * 0.052 - 0.020, 0.108, 0.168), (sx * 0.052 + 0.020, 0.108, 0.168),
+                  (sx * 0.052 + 0.020, 0.140, 0.165), (sx * 0.052 - 0.020, 0.140, 0.165), glow)
+    head.add(skin(eyes, plain))
 
     def arm(sx):
-        m = Mesh('flesh')
-        m.limb(0.30, 0.068, 0.052, flesh, flesh_dk, n=4, phase=math.pi / 4)
-        lower = Mesh()
-        lower.limb(0.30, 0.052, 0.046, flesh_dk, flesh, n=4, phase=math.pi / 4)
-        for k in (-1, 0, 1):                                                   # claws
-            lower.spike((k * 0.03, -0.32, 0.0), 0.11, 0.018, bone, rx=180 + k * 4, rz=k * 16, n=3)
-        m.add(lower.rot_x(-55).move(0, -0.30, 0))
-        return m
+        m = Mesh('husk_art')
+        m.limb(0.30, 0.070, 0.054, flesh, flesh_dk, n=4, phase=math.pi / 4)
+        return skin(m, hide)
+
+    def forearm(sx):                                    # its own joint: drawn back, then thrown
+        m = Mesh('husk_art')
+        m.limb(0.30, 0.054, 0.052, flesh_dk, flesh_hi, n=4, phase=math.pi / 4)
+        skin(m, hide)
+        claws = Mesh('husk_art')
+        for k in (-1, 0, 1):
+            claws.spike((k * 0.034, -0.32, 0.0), 0.13, 0.022, bone, rx=180 + k * 4, rz=k * 18, n=3)
+        return m.add(skin(claws, plain))
 
     def thigh():
-        m = Mesh('cloth')
-        m.limb(0.36, 0.088, 0.070, rag, flesh_dk, n=4, phase=math.pi / 4)     # skin shows at the knee
-        return m
+        m = Mesh('husk_art')
+        m.limb(0.36, 0.090, 0.072, rag, flesh_dk, n=4, phase=math.pi / 4)     # skin shows at the knee
+        return skin(m, rags)
 
     def shin():
-        m = Mesh('flesh')
+        m = Mesh('husk_art')
         m.limb(0.36, 0.062, 0.050, flesh_dk, flesh, n=4, phase=math.pi / 4)
         m.ellipsoid((0, -0.395, 0.05), (0.062, 0.045, 0.125), flesh, flesh_dk, n=5, m=2)
-        return m
+        return skin(m, hide)
 
     rig('HUSK', [
         ('BODY', body, None, (0, 0.82, 0)),
@@ -260,6 +381,8 @@ def build_husk():
         ('SHIN_L', shin(), 'LEG_L', (0, -0.36, 0)),
         ('LEG_R', thigh(), None, (0.10, 0.80, 0)),
         ('SHIN_R', shin(), 'LEG_R', (0, -0.36, 0)),
+        ('FOREARM_L', forearm(-1), 'ARM_L', (0, -0.30, 0)),
+        ('FOREARM_R', forearm(1), 'ARM_R', (0, -0.30, 0)),
     ], height=1.6)
 
 
@@ -268,42 +391,53 @@ def build_husk():
 # sac swells and glows before it spits, which is the player's cue to move.
 # ---------------------------------------------------------------------------
 def build_spitter():
-    shell, shell_dk, shell_hi = rgb('7a4fa0'), rgb('2e1c48'), rgb('b58ad6')
+    shell, shell_dk, shell_hi = rgb('8456ac'), rgb('34204e'), rgb('c49ae4')
     belly, spine = rgb('d9c9a8'), rgb('f2ead2')
     mouth, eye, pupil = rgb('2a0a18'), rgb('ffe65a'), rgb('201008')
     sac_lo, sac_hi = rgb('58d818'), rgb('eaff9a')
-    under, under_mid = rgb('3a2448'), rgb('6a4e6c')     # on its back it must not look like a dish
+    under, under_mid = rgb('6a4a6c'), rgb('a8849c')     # on its back it must not look like a dish
+    top, plain = (0, 0, 48, 48), (48, 0, 16, 16)
+    legs, plates_, lips = (48, 16, 16, 32), (0, 48, 48, 16), (48, 48, 16, 16)
 
     def plates(lo, hi):
         return lambda i: hi if i % 2 == 0 else lo
 
-    body = Mesh('scale')
-    body.loft([((0, -0.24, 0.02), (0.0, 0.0), under),
-               ((0, -0.20, 0.02), (0.30, 0.36), under_mid),
-               ((0, -0.06, 0.0), (0.44, 0.50), plates(shell_dk, shell)),
-               ((0, 0.10, -0.02), (0.42, 0.49), plates(shell, shell_hi)),
-               ((0, 0.24, -0.05), (0.28, 0.36), plates(shell, shell_hi)),
-               ((0, 0.31, -0.08), (0.0, 0.0), shell_hi)], n=10, cap1=False, uwrap=3)
+    body = Mesh('spit_art')
+    carapace = Mesh('spit_art')
+    carapace.loft([((0, -0.24, 0.02), (0.0, 0.0), under),
+                   ((0, -0.20, 0.02), (0.30, 0.36), under_mid),
+                   ((0, -0.06, 0.0), (0.44, 0.50), plates(shell_dk, shell)),
+                   ((0, 0.10, -0.02), (0.42, 0.49), plates(shell, shell_hi)),
+                   ((0, 0.24, -0.05), (0.28, 0.36), plates(shell, shell_hi)),
+                   ((0, 0.31, -0.08), (0.0, 0.0), shell_hi)], n=10, cap1=False, uwrap=3)
+    whole = (-0.47, 0.47, -0.55, 0.45)
+    skin(carapace, top, axes='xz', box=whole)
+    skin(carapace, plates_, axes='xz', where=lambda n: n[1] < -0.3, box=whole)
+    body.add(carapace)
+    crest = Mesh('spit_art')
     for z, h in ((0.16, 0.20), (-0.06, 0.26), (-0.28, 0.20), (-0.44, 0.13)):   # dorsal spines
         y = 0.30 - 0.5 * (z + 0.08) ** 2
-        body.spike((0, y - 0.03, z), h, 0.065, shell_dk, spine, rx=-22, n=4)
+        crest.spike((0, y - 0.03, z), h, 0.065, shell_dk, spine, rx=-22, n=4)
     for sx in (-1, 1):
-        body.spike((sx * 0.30, 0.16, -0.20), 0.18, 0.055, shell_dk, spine, rz=-sx * 40, rx=-20, n=4)
-        body.loft([((sx * 0.16, 0.16, 0.30), (0.040, 0.040), shell_dk),        # eye stalks
-                   ((sx * 0.21, 0.36, 0.36), (0.032, 0.032), shell)], n=4, cap1=False)
-        body.ellipsoid((sx * 0.21, 0.41, 0.36), (0.085, 0.085, 0.085), eye, rgb('c88a10'), n=6, m=3)
-        body.box((sx * 0.21 - 0.03, 0.385, 0.43), (sx * 0.21 + 0.03, 0.435, 0.452), pupil, skip='z')
+        crest.spike((sx * 0.30, 0.16, -0.20), 0.18, 0.055, shell_dk, spine, rz=-sx * 40, rx=-20, n=4)
+        crest.loft([((sx * 0.16, 0.16, 0.30), (0.040, 0.040), shell_dk),       # eye stalks
+                    ((sx * 0.21, 0.36, 0.36), (0.032, 0.032), shell)], n=4, cap1=False)
+        crest.ellipsoid((sx * 0.21, 0.41, 0.36), (0.090, 0.090, 0.090), eye, rgb('c88a10'), n=6, m=3)
+        crest.box((sx * 0.21 - 0.03, 0.385, 0.435), (sx * 0.21 + 0.03, 0.435, 0.457), pupil, skip='z')
+    body.add(skin(crest, plain))
 
     def leg(sx, sz):
-        m = Mesh('scale')
+        m = Mesh('spit_art')
         m.limb(0.24, 0.080, 0.060, shell, shell_dk, n=4)
-        lower = Mesh()
+        lower = Mesh('spit_art')
         lower.limb(0.30, 0.060, 0.022, shell_dk, spine, n=4)
+        skin(m, legs, box=(-0.08, 0.08, -0.54, 0.05))
+        skin(lower, legs, box=(-0.08, 0.08, -0.30, 0.29))
         m.add(lower.rot_z(sx * 70).move(0, -0.24, 0))
         return m.rot_z(-sx * 78).rot_y(sz * sx * 28)
 
-    snout = Mesh('scale')
-    s = Mesh('scale')
+    snout = Mesh('spit_art')
+    s = Mesh('spit_art')
     s.loft([((0, 0.0, 0), (0.200, 0.150), shell),
             ((0, 0.13, 0), (0.150, 0.115), shell_dk),
             ((0, 0.22, 0), (0.190, 0.150), belly),
@@ -311,9 +445,34 @@ def build_spitter():
     snout.add(s.rot_x(90))
     for sx in (-1, 1):                                                         # mandibles
         snout.spike((sx * 0.15, -0.05, 0.16), 0.20, 0.04, spine, rx=78, rz=sx * 14, n=3)
+    skin(snout, lips)
 
-    sac = Mesh(emissive=True)
-    sac.ellipsoid((0, 0, 0), (0.17, 0.15, 0.17), sac_hi, sac_lo, n=6, m=3)
+    sac = Mesh(emissive=True)                           # veined, so that it reads as swelling
+    vein = lambda c, d: (lambda i: c if i % 2 == 0 else d)
+    sac.loft([((0, -0.15, 0), (0.0, 0.0), sac_lo),
+              ((0, -0.08, 0), (0.15, 0.15), vein(sac_lo, rgb('2c7010'))),
+              ((0, 0.07, 0), (0.15, 0.15), vein(sac_hi, rgb('74c828'))),
+              ((0, 0.15, 0), (0.0, 0.0), sac_hi)], n=6, cap1=False)
+
+    # The wound it dies of: a black split down the shell, kept small inside the
+    # body while it lives (spitter_pose) and opened by death_pose.
+    split = Mesh('spit_art')
+    dark, lip = rgb('14061e'), rgb('94708c')
+    ridge = [(0.02, 0.150, 0.27), (-0.05, 0.285, 0.10), (0.05, 0.345, -0.08), (-0.04, 0.300, -0.24),
+             (0.03, 0.190, -0.40)]
+    wide = (0.0, 0.105, 0.075, 0.115, 0.0)
+    for k in range(4):
+        (ax, ay, az), (bx, by, bz) = ridge[k], ridge[k + 1]
+        wa, wb = wide[k], wide[k + 1]
+        for sx in (-1, 1):
+            quad = [(ax, ay + 0.012, az), (bx, by + 0.012, bz),
+                    (bx + sx * wb, by - 0.004, bz), (ax + sx * wa, ay - 0.004, az)]
+            quad = [q for i, q in enumerate(quad) if q != quad[i - 1]]
+            if sx > 0:
+                quad.reverse()
+            split.poly(quad, dark, cols=[dark if abs(q[0] - (ax if q[2] == az else bx)) < 1e-6 else lip
+                                         for q in quad])
+    skin(split, plain)
 
     rig('SPIT', [
         ('BODY', body, None, (0, 0.50, 0)),
@@ -323,74 +482,105 @@ def build_spitter():
         ('LEG_FR', leg(1, 1), 'BODY', (0.33, -0.12, 0.24)),
         ('LEG_BL', leg(-1, -1), 'BODY', (-0.35, -0.12, -0.22)),
         ('LEG_BR', leg(1, -1), 'BODY', (0.35, -0.12, -0.22)),
+        ('SPLIT', split, 'BODY', (0, 0.012, 0)),
     ], height=1.0, floor_shade=0.7)
 
 
 # ---------------------------------------------------------------------------
-# Tidebound Brute: a drowned giant armoured in coral and shell, all shoulders
-# and fists. Slate hide, bone-white growths, cold lantern eyes.
+# Tidebound Brute: a drowned giant armoured in shell. Three colour areas, so it
+# reads from any side at forty pixels: a teal back over a narrow waist, forearms
+# and fists a step darker, and a head under a broad plate of bare bone.
 # ---------------------------------------------------------------------------
 def build_brute():
-    hide, hide_dk, hide_hi = rgb('5f8f8a'), rgb('2c464a'), rgb('8cc0b2')
-    belly, coral, coral_hi = rgb('14242c'), rgb('b8f0e0'), rgb('ecfff6')   # cold sea-growths
-    bone, iron, glow = rgb('e9e3cb'), rgb('3a3f47'), rgb('7ffff0')
-    void = rgb('0a1014')
+    hide, hide_dk, hide_hi = rgb('6cb4a2'), rgb('38625e'), rgb('94d8be')
+    deep, deep_hi = rgb('2e6a60'), rgb('428478')                             # forearms, fists, feet
+    belly, coral, coral_hi = rgb('1c3038'), rgb('84c4b0'), rgb('d8f4e8')     # cold sea-growths
+    bone, bone_dk, glow = rgb('e6d8ac'), rgb('9c9070'), rgb('8afff4')
+    iron = rgb('343c48')
+    backs, chest, limbs = (0, 0, 32, 32), (32, 0, 32, 32), (0, 32, 32, 16)
+    fists, plain = (32, 32, 16, 16), (48, 32, 16, 16)
+    helm, visage = (0, 48, 32, 16), (32, 48, 32, 16)
 
-    torso = Mesh('scale')
-    torso.loft([((0, -0.26, 0.0), (0.380, 0.300), hide_dk),
-                ((0, 0.00, 0.02), (0.450, 0.370), front(hide, belly, hide_dk)),
-                ((0, 0.34, 0.04), (0.570, 0.410), front(hide, belly, hide_dk)),
-                ((0, 0.58, 0.07), (0.540, 0.370), front(hide_hi, hide_hi, hide)),
-                ((0, 0.70, 0.12), (0.220, 0.200), hide)], n=8, cap0=True)
-    torso.loft([((0, -0.30, 0.0), (0.410, 0.330), iron),                       # rusted girdle
-                ((0, -0.14, 0.01), (0.445, 0.365), scale_col(iron, 1.5))], n=8, cap1=False)
+    torso = Mesh('brute_art')
+    trunk = Mesh('brute_art')
+    trunk.loft([((0, -0.28, 0.0), (0.330, 0.260), hide_dk),
+                ((0, -0.04, 0.02), (0.310, 0.260), front(hide_dk, belly, hide_dk)),      # the waist
+                ((0, 0.32, 0.03), (0.560, 0.410), front(hide, belly, hide)),
+                ((0, 0.58, 0.04), (0.580, 0.390), front(hide_hi, hide_hi, hide_hi)),
+                ((0, 0.72, 0.08), (0.230, 0.190), hide_dk)], n=8, cap0=True)
+    box = (-0.58, 0.58, -0.10, 0.74)
+    skin(trunk, backs, box=box)
+    skin(trunk, chest, where=lambda n: n[2] > 0.3, box=box)
+    torso.add(trunk)
+    girdle = Mesh('brute_art')
+    girdle.loft([((0, -0.30, 0.0), (0.365, 0.295), iron),                      # rusted girdle
+                 ((0, -0.15, 0.01), (0.350, 0.290), scale_col(iron, 1.6))], n=8, cap1=False)
+    torso.add(skin(girdle, limbs))
+    growth = Mesh('brute_art')
     for sx in (-1, 1):
-        torso.dome((sx * 0.47, 0.52, 0.02), (0.24, 0.20, 0.25), coral, hide_dk, n=6, steps=2)
-        torso.spike((sx * 0.52, 0.66, 0.02), 0.34, 0.075, coral, coral_hi, rz=-sx * 28, n=4)
-        torso.spike((sx * 0.40, 0.68, -0.14), 0.26, 0.065, coral, coral_hi, rz=-sx * 12, rx=-24, n=4)
-        torso.spike((sx * 0.62, 0.56, 0.05), 0.22, 0.060, coral, coral_hi, rz=-sx * 62, n=4)
-    for z, y, h in ((-0.30, 0.46, 0.22), (-0.34, 0.22, 0.18), (-0.30, 0.0, 0.13)):   # spine ridge
-        torso.spike((0, y, z), h, 0.07, hide_dk, bone, rx=-62, n=4)
+        growth.dome((sx * 0.50, 0.52, 0.0), (0.27, 0.22, 0.28), coral, hide_dk, n=6, steps=2)
+    torso.add(skin(growth, backs, axes='xz'))
+    barbs = Mesh('brute_art')
+    for sx in (-1, 1):
+        barbs.spike((sx * 0.58, 0.64, -0.02), 0.34, 0.085, coral, coral_hi, rz=-sx * 40, n=4)
+        barbs.spike((sx * 0.40, 0.68, -0.20), 0.24, 0.070, hide, coral_hi, rz=-sx * 16, rx=-34, n=4)
+    for z, y, h in ((-0.32, 0.44, 0.22), (-0.32, 0.18, 0.17)):                  # spine ridge
+        barbs.spike((0, y, z), h, 0.08, hide_dk, coral, rx=-66, n=4)
+    torso.add(skin(barbs, plain))
 
-    head = Mesh('scale')
-    head.ellipsoid((0, 0.12, 0.03), (0.175, 0.175, 0.200), hide_hi, hide, n=6, m=4)
-    head.ellipsoid((0, 0.015, 0.10), (0.165, 0.085, 0.150), hide, hide_dk, n=6, m=2)       # jaw
+    head = Mesh('brute_art')
+    skull = Mesh('brute_art')
+    skull.ellipsoid((0, 0.08, 0.02), (0.190, 0.185, 0.205), bone_dk, deep, n=6, m=4)
+    skin(skull, limbs)
+    skin(skull, visage, where=lambda n: n[2] > 0.25, box=(-0.18, 0.18, -0.08, 0.22))
+    head.add(skull)
+    plate = Mesh('brute_art')                           # the broad bone shield: the brightest thing on him
+    plate.loft([((0, 0.150, 0.03), (0.300, 0.265), bone_dk),
+                ((0, 0.215, 0.00), (0.255, 0.225), bone),
+                ((0, 0.265, -0.03), (0.130, 0.120), rgb('fff4cc'))], n=8, smooth=False)
+    head.add(skin(plate, helm, axes='xz'))
+    trim = Mesh('brute_art')
     for sx in (-1, 1):
-        head.spike((sx * 0.085, 0.04, 0.215), 0.13, 0.03, bone, rx=8, rz=-sx * 6, n=3)     # tusks
-        head.spike((sx * 0.14, 0.20, -0.02), 0.26, 0.055, bone, rz=-sx * 58, rx=-10, n=4)  # horns
-        head.box((sx * 0.078 - 0.046, 0.110, 0.170), (sx * 0.078 + 0.046, 0.175, 0.212), void, skip='z')
-        head.box((sx * 0.078 - 0.028, 0.124, 0.212), (sx * 0.078 + 0.028, 0.162, 0.222), glow, skip='z')
+        trim.spike((sx * 0.100, -0.01, 0.185), 0.17, 0.042, bone, rx=8, rz=-sx * 8, n=3)    # tusks
+        trim.spike((sx * 0.22, 0.19, -0.03), 0.30, 0.075, bone, rz=-sx * 70, rx=-10, n=4)  # horns
+        trim.quad((sx * 0.082 - 0.032, 0.092, 0.230), (sx * 0.082 + 0.032, 0.092, 0.230),
+                  (sx * 0.082 + 0.032, 0.132, 0.228), (sx * 0.082 - 0.032, 0.132, 0.228), glow)
+    head.add(skin(trim, plain))
 
     def inner(m, sx):                                                          # dark inside, so the arm parts from the chest
         return m.tint(lambda p, c: belly if p[0] * sx < -0.06 else c)
 
     def arm(sx):
-        m = Mesh('scale')
-        m.limb(0.42, 0.175, 0.150, hide, hide_dk, n=6, bulge=1.12)
-        return inner(m, sx)
+        m = Mesh('brute_art')
+        m.limb(0.42, 0.170, 0.135, hide, hide_dk, n=6, bulge=1.12)
+        return skin(inner(m, sx), limbs)
 
     def forearm(sx):
-        m = Mesh('scale')
-        m.limb(0.42, 0.150, 0.190, hide_dk, hide, n=6, bulge=1.05)
+        m = Mesh('brute_art')
+        m.limb(0.42, 0.135, 0.190, deep, deep_hi, n=6, bulge=1.05)
         inner(m, sx)
-        m.ellipsoid((0, -0.52, 0.02), (0.205, 0.190, 0.215), hide_hi, hide_dk, n=6, m=3)   # fist
-        for k in (-1, 0, 1):                                                   # coral knuckles
-            m.spike((k * 0.10, -0.60, 0.16), 0.14, 0.05, coral, coral_hi, rx=118, rz=k * 12, n=3)
-        m.dome((sx * 0.13, -0.26, 0.0), (0.10, 0.10, 0.12), coral, hide_dk, n=5, steps=1)
-        return m
+        skin(m, limbs)
+        fist = Mesh('brute_art')
+        fist.ellipsoid((0, -0.53, 0.02), (0.235, 0.205, 0.240), deep_hi, deep, n=6, m=3)
+        m.add(skin(fist, fists))
+        studs = Mesh('brute_art')
+        for k in (-1, 0, 1):                                                   # pale knuckles
+            studs.spike((k * 0.11, -0.62, 0.18), 0.14, 0.055, coral, coral_hi, rx=118, rz=k * 12, n=3)
+        studs.dome((sx * 0.12, -0.26, 0.0), (0.09, 0.09, 0.11), coral, hide_dk, n=5, steps=1)
+        return m.add(skin(studs, plain))
 
     def leg():
-        m = Mesh('scale')
-        m.limb(0.34, 0.195, 0.155, hide, hide_dk, n=6)
-        lower = Mesh()
-        lower.limb(0.30, 0.150, 0.130, hide_dk, hide_dk, n=6)
-        lower.ellipsoid((0, -0.335, 0.07), (0.165, 0.095, 0.235), hide, hide_dk, n=6, m=2)
+        m = Mesh('brute_art')
+        m.limb(0.34, 0.180, 0.150, hide_dk, hide_dk, n=6)
+        lower = Mesh('brute_art')
+        lower.limb(0.30, 0.150, 0.135, deep, deep, n=6)
+        lower.ellipsoid((0, -0.335, 0.07), (0.175, 0.095, 0.235), deep_hi, deep, n=6, m=2)
         m.add(lower.move(0, -0.34, 0))
-        return m
+        return skin(m, limbs)
 
     rig('BRUTE', [
         ('TORSO', torso, None, (0, 1.02, 0)),
-        ('HEAD', head, 'TORSO', (0, 0.68, 0.16)),
+        ('HEAD', head, 'TORSO', (0, 0.66, 0.31)),
         ('ARM_L', arm(-1), 'TORSO', (-0.62, 0.50, 0.04)),
         ('FOREARM_L', forearm(-1), 'ARM_L', (0, -0.42, 0)),
         ('ARM_R', arm(1), 'TORSO', (0.62, 0.50, 0.04)),
@@ -405,108 +595,183 @@ def build_brute():
 # above the floor in salt-stiff vestments, mitred, with a trident crozier.
 # ---------------------------------------------------------------------------
 def build_prior():
-    robe, robe_dk, robe_hi = rgb('107c78'), rgb('09484e'), rgb('1fa08e')     # drowned teal
-    hem, hem_dk = rgb('0a2628'), rgb('061a1c')                                # waterlogged, near black
-    pall, pall_dk = rgb('34264a'), rgb('1c1430')                              # violet-black mantle
-    salt, gilt, verd = rgb('8fcab2'), rgb('d8a23c'), rgb('78c4a0')            # one gold accent on the teal
-    bone, bone_dk, glow = rgb('d8d8bc'), rgb('5f7866'), rgb('c8fff0')
-    void, wood = rgb('05090a'), rgb('2c4a44')
+    import art_prior as art
+    lower_c, lower_dk = rgb('34a494'), rgb('22776d')                          # lighter skirt under a dark body
+    upper, upper_dk = rgb('124a4e'), rgb('0a2e32')
+    hem = rgb('103234')
+    pall, pall_dk = rgb('443270'), rgb('241a44')                              # violet mantle, wider than anything under it
+    gilt = rgb('e8b440')                                                      # the one accent
+    salt = rgb('b8d8c4')
+    bone, bone_dk, glow = rgb('dcd8c4'), rgb('8a8c7a'), rgb('c8fff0')
+    void, wood, verd = rgb('08060c'), rgb('4a5c50'), rgb('78c4a0')
+    waist = 0.80                                                              # ROBE turns here, and the skirt hangs from it
 
-    def folds(col, face=None):                                                # light ridge, dark trough
-        return lambda i: face if (face and i == 0) else (robe_dk if i % 2 else col)
+    def atlas(m, reg, y0, y1):
+        """Map a lofted mesh onto one area of the sheet: facets alternate
+        ridge to trough across it, height runs down it."""
+        u0, v0, u1, v1 = reg
+        for f in m.faces:
+            uvs = []
+            for i, p in enumerate(f[0]):
+                if f[3]:
+                    k = f[3][i][0]
+                    a = 1.0 - abs((k % 2.0) - 1.0)
+                else:
+                    a = 0.25
+                t = min(max((y1 - p[1]) / (y1 - y0), 0.0), 1.0)
+                uvs.append((u0 + (u1 - u0) * a, v0 + (v1 - v0) * t))
+            f[3] = uvs
+        return m
 
-    lower = Mesh('cloth')
-    lower.loft([((0, 0.10, 0.0), (0.640, 0.640), front(hem, gilt, hem_dk)),    # the stole runs down the front
-                ((0, 0.22, 0.0), (0.580, 0.580), lambda i: gilt if i == 0 else (hem_dk if i % 2 else hem)),
-                ((0, 0.62, 0.0), (0.450, 0.430), folds(robe, gilt)),
-                ((0, 1.05, 0.0), (0.330, 0.290), folds(robe_hi, gilt)),
-                ((0, 1.36, 0.0), (0.265, 0.215), front(robe, gilt, robe))], n=10, cap1=False, uwrap=4)
-    lower._map(lambda p: (p[0], p[1] + (0.11 if p[1] < 0.15 and
+    def part():
+        return Mesh('prior_art')
+
+    def loft(reg, rings, n, y0=None, y1=None, **kw):
+        m = part().loft(rings, n=n, uwrap=n, tw=1.0, **kw)
+        ys = [r[0][1] for r in rings]
+        return atlas(m, reg, min(ys) if y0 is None else y0, max(ys) if y1 is None else y1)
+
+    def flat(m, pts, col, reg, st, cols=None):
+        """One polygon with its corners placed on an area by (s, t) in 0..1."""
+        u0, v0, u1, v1 = reg
+        m.poly(pts, col, cols=cols, uvs=[(u0 + (u1 - u0) * s, v0 + (v1 - v0) * t) for s, t in st])
+
+    def stole(m, path):
+        """A raised band down the front. path: (y, z, half width, sag of the
+        edges behind the middle, t along the embroidery, colour)."""
+        for (y0, z0, w0, d0, t0, c0), (y1, z1, w1, d1, t1, c1) in zip(path, path[1:]):
+            for side, s0, s1 in ((-1, 0.0, 0.5), (1, 0.5, 1.0)):
+                a = (side * w1, y1, z1 - d1) if side < 0 else (0.0, y1, z1)
+                b = (0.0, y1, z1) if side < 0 else (side * w1, y1, z1 - d1)
+                c = (0.0, y0, z0) if side < 0 else (side * w0, y0, z0 - d0)
+                d = (side * w0, y0, z0 - d0) if side < 0 else (0.0, y0, z0)
+                # bottom-left, bottom-right, top-right, top-left
+                flat(m, [a, b, c, d], c0, art.STOLE, [(s0, t1), (s1, t1), (s1, t0), (s0, t0)],
+                     cols=[c1, c1, c0, c0])
+
+    # The skirt: hem to waist, hung under ROBE so it can trail when he kneels.
+    skirt = loft(art.SKIRT, [((0, 0.09, 0), (0.50, 0.47), hem),
+                             ((0, 0.24, 0), (0.455, 0.425), lower_dk),
+                             ((0, 0.50, 0), (0.315, 0.290), lower_c),
+                             ((0, 0.86, 0), (0.225, 0.195), lower_c)], 10, cap0=False, cap1=True)
+    skirt._map(lambda p: (p[0], p[1] + (0.10 if p[1] < 0.15 and
                                         math.sin(5 * math.atan2(p[0], p[2])) > 0.2 else 0.0), p[2]))
+    under = part()                                                             # darkness, seen when it swings back
+    under.loft([((0, 0.20, 0), (0.0, 0.0), void), ((0, 0.19, 0), (0.46, 0.43), void)], n=8, cap1=False)
+    skirt.add(atlas(under, art.PLAIN, 0.0, 1.0))
+    stole(skirt, [(0.86, 0.222, 0.115, 0.034, 0.45, gilt), (0.50, 0.318, 0.130, 0.040, 0.72, gilt),
+                  (0.20, 0.468, 0.160, 0.052, 1.0, gilt)])
+    skirt.move(0, -waist, 0)
 
-    def narrow(p):                                    # pull the two seams beside the front in: a stole, not a slab
-        a, r = math.atan2(p[0], p[2]), math.hypot(p[0], p[2])
-        if abs(abs(a) - math.pi / 5) < 0.01:
-            a *= 0.55
-        return (r * math.sin(a), p[1], r * math.cos(a))
-    lower._map(narrow)
-    lower.loft([((0, 0.30, 0), (0.50, 0.50), void),                            # darkness under the hem
-                ((0, 0.34, 0), (0.0, 0.0), void)], n=10, cap1=False)
+    robe = loft(art.FOLD, [((0, 0.66, 0), (0.0, 0.0), upper_dk),
+                           ((0, 0.76, 0), (0.238, 0.210), upper_dk),           # sash
+                           ((0, 0.90, 0), (0.228, 0.196), upper_dk),
+                           ((0, 0.92, 0), (0.225, 0.190), upper),
+                           ((0, 1.40, 0), (0.310, 0.215), upper)], 8, cap0=False, cap1=True)
+    stole(robe, [(1.40, 0.232, 0.130, 0.036, 0.18, gilt), (0.86, 0.222, 0.115, 0.034, 0.45, gilt)])
+    robe.move(0, -waist, 0)
 
-    torso = Mesh('cloth')
-    torso.loft([((0, -0.02, 0.0), (0.255, 0.205), front(robe_dk, gilt)),
-                ((0, 0.28, 0.02), (0.330, 0.235), front(robe, gilt)),
-                ((0, 0.47, 0.02), (0.350, 0.235), front(pall, gilt)),
-                ((0, 0.58, 0.02), (0.130, 0.115), pall_dk)], n=8)
-    torso.loft([((0, 0.36, 0.01), (0.520, 0.300), front(pall, gilt)),                  # mantle
-                ((0, 0.50, 0.01), (0.400, 0.260), front(pall, gilt)),
-                ((0, 0.60, 0.01), (0.170, 0.150), pall_dk)], n=8, cap1=False)
-    for sx in (-1, 1):
-        torso.spike((sx * 0.44, 0.46, 0.0), 0.30, 0.07, pall, salt, rz=-sx * 38, n=4)
-        torso.spike((sx * 0.33, 0.52, -0.10), 0.22, 0.055, pall, salt, rz=-sx * 14, rx=-20, n=4)
+    torso = loft(art.FOLD, [((0, -0.06, 0.0), (0.290, 0.205), upper),
+                            ((0, 0.22, 0.01), (0.370, 0.245), upper),
+                            ((0, 0.46, 0.01), (0.360, 0.225), pall_dk),
+                            ((0, 0.58, 0.01), (0.130, 0.115), pall_dk)], 8, cap1=True)
+    torso.add(loft(art.FOLD, [((0, 0.24, 0.0), (0.640, 0.300), lower_c),        # mantle, teal hemmed: the widest thing he has
+                              ((0, 0.305, 0.0), (0.640, 0.305), lower_dk),
+                              ((0, 0.315, 0.0), (0.636, 0.303), pall),
+                              ((0, 0.50, 0.0), (0.480, 0.260), pall),
+                              ((0, 0.62, 0.0), (0.170, 0.150), pall_dk)], 10, 0.14, 0.72, cap1=False))
+    stole(torso, [(0.62, 0.175, 0.095, 0.020, 0.0, gilt), (0.50, 0.285, 0.130, 0.024, 0.05, gilt),
+                  (0.30, 0.330, 0.140, 0.026, 0.09, gilt), (0.22, 0.270, 0.135, 0.030, 0.11, gilt),
+                  (-0.06, 0.238, 0.128, 0.034, 0.18, gilt)])
+    for sx in (-1, 1):                                                         # salt grown on the shoulders
+        s = Mesh('prior_art').spike((sx * 0.54, 0.38, -0.02), 0.34, 0.085, pall, salt, rz=-sx * 44, n=4)
+        s.spike((sx * 0.38, 0.50, -0.14), 0.25, 0.062, pall, salt, rz=-sx * 16, rx=-22, n=4)
+        torso.add(atlas(s, art.PLAIN, 0.3, 0.9))
 
-    head = Mesh('bone')
-    head.ellipsoid((0, 0.14, 0.02), (0.170, 0.185, 0.190), bone, bone_dk, n=8, m=4)
-    head.ellipsoid((0, -0.01, 0.08), (0.095, 0.070, 0.095), bone_dk, void, n=5, m=2)       # jaw
-    head.tint(lambda p, c: void if p[2] > 0.06 else c)                         # the face is a black recess
-    head.loft([((0, 0.20, 0.0), (0.175, 0.165), gilt),                         # mitre, gold banded
-               ((0, 0.27, 0.0), (0.185, 0.150), front(robe, gilt)),
-               ((0, 0.52, 0.0), (0.150, 0.085), front(robe_hi, gilt)),
-               ((0, 0.74, 0.0), (0.0, 0.0), gilt)], n=8, cap1=False)
-    for sx in (-1, 1):
-        head.box((sx * 0.068 - 0.046, 0.095, 0.150), (sx * 0.068 + 0.046, 0.170, 0.196), void, skip='z')
+    # The head: a hood, a black face tipped up to the camera, a bone chin under
+    # it and a broad bone mitre over it.
+    hood = part().ellipsoid((0, 0.11, -0.04), (0.205, 0.215, 0.175), pall, pall_dk, n=8, m=4, uwrap=8, tw=1.0)
+    head = atlas(hood, art.FOLD, -0.1, 0.33)
+    face = [(-0.095, -0.065, 0.205), (0.095, -0.065, 0.205), (0.165, 0.085, 0.185),
+            (0.135, 0.235, 0.120), (-0.135, 0.235, 0.120), (-0.165, 0.085, 0.185)]
+    flat(head, face, void, art.FACE, [(0.22, 1), (0.78, 1), (1, 0.5), (0.9, 0), (0.1, 0), (0, 0.5)],
+         cols=[rgb('1c2024'), rgb('1c2024'), void, void, void, void])
+    chin = part().ellipsoid((0, -0.085, 0.165), (0.105, 0.052, 0.062), bone, bone_dk, n=6, m=2, uwrap=6, tw=1.0)
+    head.add(atlas(chin, art.PLAIN, -0.14, -0.03))
+
+    outline = [(-0.185, 0.205, 0.135), (0.185, 0.205, 0.135), (0.260, 0.480, 0.105),
+               (0.000, 0.860, 0.025), (-0.260, 0.480, 0.105)]
+    back = [(x, y, -z) for x, y, z in outline]
+    st = [(0.14, 1.0), (0.86, 1.0), (1.0, 0.58), (0.5, 0.0), (0.0, 0.58)]
+    flat(head, outline, bone, art.MITRE, st, cols=[bone, bone, bone, rgb('f4f0dc'), bone])
+    flat(head, [back[1], back[0], back[4], back[3], back[2]], bone_dk, art.MITRE,
+         [st[0], st[1], st[2], st[3], st[4]])
+    for i, j in ((1, 2), (2, 3), (3, 4), (4, 0), (0, 1)):
+        q = [outline[i], back[i], back[j], outline[j]]
+        n0 = len(head.faces)
+        head.poly_out(q, (0, 0.45, 0), scale_col(bone, 0.86 if (i, j) != (0, 1) else 0.4))
+        for f in head.faces[n0:]:
+            f[3] = [(55, 55)] * 4
+    flat(head, [(-0.048, 0.225, 0.143), (0.048, 0.225, 0.143), (0.036, 0.72, 0.062), (-0.036, 0.72, 0.062)],
+         gilt, art.PLAIN, [(0, 1), (1, 1), (1, 0), (0, 0)])                     # the stole's gold, carried up
+    flat(head, [(-0.192, 0.205, 0.141), (0.192, 0.205, 0.141), (0.204, 0.265, 0.136), (-0.204, 0.265, 0.136)],
+         gilt, art.PLAIN, [(0, 1), (1, 1), (1, 0), (0, 0)])
+    for sx in (-1, 1):                                                         # two lappets: this is his back
+        q = [(sx * 0.05, -0.20, -0.250), (sx * 0.16, -0.20, -0.240), (sx * 0.13, 0.24, -0.150),
+             (sx * 0.05, 0.24, -0.155)]
+        flat(head, q if sx < 0 else list(reversed(q)), bone, art.STOLE, [(0.2, 1), (0.8, 1), (0.8, 0.5), (0.2, 0.5)])
 
     eyes = Mesh(emissive=True)                                                 # corpse-light in the sockets
     for sx in (-1, 1):
-        eyes.box((sx * 0.072 - 0.038, 0.106, 0.200), (sx * 0.072 + 0.038, 0.158, 0.224), glow, skip='zXxYy')   # front face only
+        x0, x1 = sx * 0.078 - 0.040, sx * 0.078 + 0.040
+        eyes.quad((x0, 0.075, 0.207), (x1, 0.075, 0.207), (x1, 0.140, 0.188), (x0, 0.140, 0.188), glow)
 
-    # The crozier arm is brighter than its twin and its hand thicker, so the
-    # staff reads as held and not as a pole standing beside him.
-    ivory = rgb('f4f2d6')
+    def arm(col=pall, cuff=lower_c):
+        m = part()
+        m.limb(0.44, 0.115, 0.135, col, pall_dk, n=6, uwrap=6, tw=1.0)
+        m.loft([((0, -0.64, -0.03), (0.195, 0.195), cuff),                      # a bell of a sleeve
+                ((0, -0.38, 0.0), (0.140, 0.140), pall_dk)], n=6, cap1=False, uwrap=6, tw=1.0)
+        return atlas(m, art.FOLD, -0.66, 0.08)
 
-    def arm(col=pall, col_dk=robe_dk, cuff=robe_hi):
-        m = Mesh('cloth')
-        m.limb(0.44, 0.105, 0.130, col, col_dk, n=6)
-        m.loft([((0, -0.62, -0.03), (0.175, 0.175), cuff),                      # hanging sleeve
-                ((0, -0.40, 0.0), (0.135, 0.135), col_dk)], n=6, cap1=False)
-        return m
-
-    def forearm(thick=1.0, col=bone, col_dk=bone_dk, reach=0.0):
-        m = Mesh('bone')
-        m.limb(0.40, 0.046 * thick, 0.038 * thick, col_dk, col, n=4)
-        m.ellipsoid((0, -0.445, 0.0), (0.055 * thick, 0.065 * thick, 0.060 * thick), col, col_dk, n=5, m=2)
+    def forearm(thick=1.0, reach=0.0):
+        m = part()
+        m.limb(0.40, 0.052 * thick, 0.046 * thick, bone_dk, bone, n=4, uwrap=4, tw=1.0)
+        m.ellipsoid((0, -0.455, 0.0), (0.088, 0.092, 0.076), rgb('f0ecd8'), bone_dk, n=6, m=2, uwrap=6, tw=1.0)
         for k in (-1, 0, 1):
-            m.spike((k * 0.03 * thick, -0.49, 0.01), 0.13, 0.016 * thick, col, rx=172, rz=k * 14, n=3)
-        return m.rot_z(-reach)                                                 # bent in toward the body
+            m.spike((k * 0.05, -0.50, 0.015), 0.17, 0.028, rgb('f0ecd8'), rx=170, rz=k * 22, n=3)
+        return atlas(m, art.PLAIN, -0.7, 0.05).rot_z(-reach)                    # bent in toward the body
 
-    staff = Mesh('wood')
+    staff = part()
     staff.loft([((0, -1.05, 0), (0.0, 0.0), wood),
-                ((0, -0.95, 0), (0.032, 0.032), wood),
-                ((0, 1.30, 0), (0.030, 0.030), scale_col(wood, 1.3)),
-                ((0, 1.36, 0), (0.075, 0.075), verd),
-                ((0, 1.44, 0), (0.035, 0.035), verd)], n=5)
+                ((0, -0.95, 0), (0.036, 0.036), wood),
+                ((0, 1.30, 0), (0.034, 0.034), scale_col(wood, 1.3)),
+                ((0, 1.36, 0), (0.080, 0.080), verd),
+                ((0, 1.44, 0), (0.038, 0.038), verd)], n=5)
     staff.loft([((0, 0.06, 0), (0.0, 0.0), gilt),                              # gold collar above the grip
                 ((0, 0.14, 0), (0.080, 0.080), gilt),
                 ((0, 0.24, 0), (0.0, 0.0), gilt)], n=4, cap1=False)
-    staff.box((-0.30, 1.42, -0.035), (0.30, 1.49, 0.035), verd)
+    staff.box((-0.30, 1.42, -0.040), (0.30, 1.50, 0.040), verd)
     for x, h in ((-0.27, 0.42), (0.0, 0.62), (0.27, 0.42)):                    # trident tines
-        staff.spike((x, 1.47, 0), h, 0.045, verd, salt, n=4)
+        staff.spike((x, 1.47, 0), h, 0.050, verd, salt, n=4)
+    for f in staff.faces:
+        f[3] = [(55, 55)] * len(f[0])
 
     orb = Mesh(emissive=True)                                                  # the corpse-light it carries
     orb.ellipsoid((0, 0, 0), (0.11, 0.13, 0.11), rgb('eafff8'), rgb('30d8b8'), n=6, m=3)
 
     rig('PRIOR', [
-        ('ROBE', lower, None, (0, 0, 0)),
-        ('TORSO', torso, 'ROBE', (0, 1.34, 0)),
+        ('ROBE', robe, None, (0, waist, 0)),
+        ('TORSO', torso, 'ROBE', (0, 1.34 - waist, 0)),
         ('HEAD', head, 'TORSO', (0, 0.62, 0.03)),
         ('EYES', eyes, 'HEAD', (0, 0, 0)),
-        ('ARM_L', arm(), 'TORSO', (-0.41, 0.47, 0)),
+        ('ARM_L', arm(), 'TORSO', (-0.50, 0.40, 0)),
         ('FOREARM_L', forearm(), 'ARM_L', (0, -0.44, 0)),
-        ('ARM_R', arm(pall, robe_hi, salt), 'TORSO', (0.37, 0.47, 0)),
-        ('FOREARM_R', forearm(1.5, ivory, salt, reach=22), 'ARM_R', (0, -0.44, 0)),
+        ('ARM_R', arm(pall, salt), 'TORSO', (0.48, 0.40, 0)),
+        ('FOREARM_R', forearm(1.5, reach=22), 'ARM_R', (0, -0.44, 0)),
         ('STAFF', staff, 'FOREARM_R', (-0.167, -0.413, 0.0)),                  # in the middle of the hand
         ('ORB', orb, 'STAFF', (0, 1.72, 0.10)),
-    ], height=2.9, floor_shade=0.72)
+        ('SKIRT', skirt, 'ROBE', (0, 0, 0)),
+    ], height=2.9, floor_shade=0.85)
 
 
 # ---------------------------------------------------------------------------
@@ -877,37 +1142,68 @@ def build_decals():
 
     reg('DISC_WAVE', front_fill(Mesh(emissive=True), 12, 0.0, 2 * math.pi, 0.55))
 
+    # Enemy danger on the floor: a hot red-orange edge round a pale centre line,
+    # well to the red of the hero's ember. The colours are baked, so the game's
+    # tint only sets how strongly the mark shows.
+    hot, pale = rgb('ff3c16'), rgb('ffc8ae')
+
+    def edge(mesh, n, a0, a1, stops):
+        """Bands between (radius, colour, alpha) stops over an angle range."""
+        def pt(i, r):
+            a = a0 + (a1 - a0) * i / n
+            return (math.sin(a) * r, 0.0, math.cos(a) * r)
+        for (r0, c0, al0), (r1, c1, al1) in zip(stops, stops[1:]):
+            for i in range(n):
+                mesh.poly([pt(i, r0), pt(i, r1), pt(i + 1, r1), pt(i + 1, r0)], W,
+                          cols=[c0, c1, c1, c0], alphas=[al0, al1, al1, al0])
+        return mesh
+
+    def rim_stops(reach):
+        """An edge about 0.17 m thick that ends exactly on the reach (metres)."""
+        return [(1 - 0.32 / reach, hot, 0), (1 - 0.15 / reach, hot, 255), (1 - 0.085 / reach, pale, 255),
+                (1.0, hot, 30)]
+
+    reg('WARN_RING', edge(Mesh(emissive=True), 18, 0.0, 2 * math.pi, rim_stops(3.0)))
+
     def sector(half, segs, reach):
-        """Melee warning pointing +Z, `half` degrees each way: only an outline.
-        A rim just inside the reach with a clear feather past it, and a lit line
-        down both sides. `reach` (metres) sets the width of the side lines and
-        keeps the band of the long cleave from growing with it."""
-        inner = max(0.76, 1.0 - 0.8 / reach)
-        mesh = bands(Mesh(emissive=True), [(inner, 0), (0.955, 255), (1.0, 0)], n=segs,
-                     a0=math.radians(-half), a1=math.radians(half))
+        """Melee warning pointing +Z, `half` degrees each way: the rim and both
+        sides of the true sector, each ending on what the rules test."""
+        mesh = edge(Mesh(emissive=True), segs, math.radians(-half), math.radians(half), rim_stops(reach))
         for s in (-1, 1):
             a = math.radians(s * half)
 
             def pt(r, inset):                     # `inset` metres in from the side
                 off = -s * inset / reach
                 return (math.sin(a) * r + math.cos(a) * off, 0.0, math.cos(a) * r - math.sin(a) * off)
-            for (x0, k0), (x1, k1) in (((0.0, 0), (0.09, 1)), ((0.09, 1), (0.24, 0))):
-                mesh.poly([pt(0.14, x0), pt(0.95, x0), pt(0.95, x1), pt(0.14, x1)], W,
-                          alphas=[60 * k0, 230 * k0, 230 * k1, 60 * k1])
+            stops = ((0.0, hot, 30), (0.07, pale, 255), (0.13, hot, 255), (0.26, hot, 0))
+            for (x0, c0, k0), (x1, c1, k1) in zip(stops, stops[1:]):
+                mesh.poly([pt(0.14, x0), pt(0.97, x0), pt(0.97, x1), pt(0.14, x1)], W, cols=[c0, c0, c1, c1],
+                          alphas=[k0 // 3, k0, k1, k1 // 3])
         return mesh
 
-    def rim(half, segs):
-        """The long cleave's warning: a thin arc alone, with no side lines."""
-        return bands(Mesh(emissive=True), [(0.94, 0), (0.972, 255), (1.0, 0)], n=segs,
-                     a0=math.radians(-half), a1=math.radians(half))
+    def sector_fill(segs, half, r0):
+        """What grows inside it: the whole sector, brightest toward its front."""
+        stops = [(r0, W, 110), (0.72, W, 170), (0.95, W, 255), (1.0, W, 0)]
+        return edge(Mesh(emissive=True), segs, math.radians(-half), math.radians(half), stops)
 
     # The three melee arcs, matching the cosines the rules test against.
-    for name, half, segs, reach in (('', 55, 6, 2.9), ('_BRUTE', 65, 7, 3.1),     # husk strike, brute swipe
-                                    ('_CLEAVE', 80, 10, 5.15)):                   # the Prior's cleave
-        cleave = name == '_CLEAVE'
-        reg('CONE' + name, rim(half, 2 * segs) if cleave else sector(half, segs, reach))
-        reg('CONE_FILL' + name, front_fill(Mesh(emissive=True), segs, math.radians(-half), math.radians(half),
-                                           0.4 if cleave else 0.0))
+    for name, half, segs, reach in (('', 55, 6, 2.98), ('_BRUTE', 65, 7, 3.15),    # husk strike, brute swipe
+                                    ('_CLEAVE', 80, 12, 5.25)):                    # the Prior's cleave
+        reg('CONE' + name, sector(half, segs, reach))
+        reg('CONE_FILL' + name, sector_fill(segs, half, 0.22 if name == '_CLEAVE' else 0.06))
+
+    # A wader's wake: two broken arcs at its flanks and behind, never a full ring.
+    wake = Mesh(emissive=True)
+    for a0, a1 in ((50, 158), (-158, -50)):
+        for i in range(6):
+            def pt(k, r):
+                a = math.radians(a0 + (a1 - a0) * k / 6)
+                return (math.sin(a) * r, 0.0, math.cos(a) * r)
+            for (r0, al0), (r1, al1) in (((0.72, 0), (0.93, 255)), ((0.93, 255), (1.05, 0))):
+                k0, k1 = math.sin(math.pi * (i + 0.25) / 6.5), math.sin(math.pi * (i + 1.25) / 6.5)
+                wake.poly([pt(i, r0), pt(i, r1), pt(i + 1, r1), pt(i + 1, r0)], W,
+                          alphas=[int(al0 * k0), int(al1 * k0), int(al1 * k1), int(al0 * k1)])
+    reg('WAKE', wake)
 
     # Cinder Sweep's ring of fire: a white-hot inner rim burning out to red.
     fire = Mesh(emissive=True)
@@ -954,45 +1250,64 @@ def build_decals():
         bolt.poly([i0, o0, o1, i1], teal, alphas=[245, 0, 0, 245])
     reg('BOLT', bolt)
 
-    # Sword slash: a crescent covering 150 degrees. White-hot just inside its
-    # outer edge, trailing to ember on the inside, brightest toward the leading end.
+    # Sword slash: a crescent covering 150 degrees. Only its outer edge is
+    # bright, a thin pale line at the leading end; it thins to nothing toward the
+    # inner side and the tail, so the figures behind it still show.
     slash = Mesh(emissive=True)
-    seg = 8
-    ember, body = (255, 120, 50), (255, 215, 160)
+    seg = 9
+    ember, mid, lead = rgb('c04008'), rgb('f08428'), rgb('ffe8b0')
 
     def cross(t):
         a = math.radians(-75 + 150 * t)
-        w = math.sin(math.pi * t ** 2.2) * (0.3 + 0.7 * t)        # bright at the leading end only
-        r_in = 1 - 0.50 * math.sin(math.pi * t)
-        out = []
-        for r, col, al in ((r_in, ember, 0), (1 - (1 - r_in) * 0.24, W, int(255 * w)), (1.04, body, 0)):
-            out.append(((math.sin(a) * r, 0, math.cos(a) * r), col, al))
-        return out
+        w = t ** 1.3 * (1.0 - 0.65 * max(0.0, (t - 0.86) / 0.14))    # the tail is long and faint
+        r_in = 1 - 0.46 * math.sin(math.pi * min(0.94, t) ** 0.9)
+        return [((math.sin(a) * r, 0, math.cos(a) * r), col, int(al * w))
+                for r, col, al in ((r_in, ember, 0), (1 - (1 - r_in) * 0.45, mid, 155), (0.945, lead, 255),
+                                   (1.0, lead, 240), (1.05, mid, 0))]
 
     for i in range(seg):
         c0, c1 = cross(i / seg), cross((i + 1) / seg)
-        for k in range(2):
+        for k in range(4):
             quad = [c0[k], c0[k + 1], c1[k + 1], c1[k]]
             slash.poly([q[0] for q in quad], W, cols=[q[1] for q in quad], alphas=[q[2] for q in quad])
     reg('SLASH', slash)
 
     # An enemy's blow: the same crescent, thinner (less to blend at a cleave's
-    # reach) and white, so that the tint alone colours it.
+    # reach) and white, so that the tint alone colours it. Its outer edge is the
+    # solid part.
     foe = Mesh(emissive=True)
 
     def foe_cross(t):
         a = math.radians(-75 + 150 * t)
-        w = math.sin(math.pi * t ** 1.5)
-        r_in = 1 - 0.30 * math.sin(math.pi * t)
-        return [((math.sin(a) * r, 0, math.cos(a) * r), al)
-                for r, al in ((r_in, 0), (1 - (1 - r_in) * 0.22, int(255 * w)), (1.04, 0))]
+        w = math.sin(math.pi * t ** 1.5) ** 0.6
+        r_in = 1 - 0.34 * math.sin(math.pi * t)
+        return [((math.sin(a) * r, 0, math.cos(a) * r), int(al * w))
+                for r, al in ((r_in, 0), (1 - (1 - r_in) * 0.45, 150), (0.965, 255), (1.04, 0))]
 
     for i in range(seg):
         c0, c1 = foe_cross(i / seg), foe_cross((i + 1) / seg)
-        for k in range(2):
+        for k in range(3):
             quad = [c0[k], c0[k + 1], c1[k + 1], c1[k]]
             foe.poly([q[0] for q in quad], W, alphas=[q[1] for q in quad])
     reg('SLASH_FOE', foe)
+
+    # The spitter's shot, turned to the camera with +Z along its flight: a round
+    # soft glob, pale at the heart, with a short tail.
+    glob = Mesh(emissive=True)
+    heart, body = rgb('ffffee'), rgb('98cc30')
+
+    def glob_pt(i, r, tail):
+        a = math.pi * i / 4
+        if i % 8 == 4:
+            return (0.0, 0.0, -tail)
+        return (math.sin(a) * r, 0.0, math.cos(a) * r)
+
+    for i in range(8):
+        i0, i1 = glob_pt(i, 0.13, 0.24), glob_pt(i + 1, 0.13, 0.24)
+        o0, o1 = glob_pt(i, 0.31, 0.80), glob_pt(i + 1, 0.31, 0.80)
+        glob.poly([(0, 0, 0), i0, i1], heart, cols=[heart, body, body], alphas=[255, 225, 225])
+        glob.poly([i0, o0, o1, i1], body, alphas=[225, 0, 0, 225])
+    reg('GLOB', glob)
 
     # Floor strips: 1 wide, 1 long along +Z. Each entry of `parts` is a run of
     # (x, alpha, colour) across the strip; `zs` is (z, alpha) along it. Gaps
@@ -1007,15 +1322,36 @@ def build_decals():
         reg(name, strip)
 
     both_ends = [(0.0, 0.0), (0.10, 1.0), (0.75, 0.8), (1.0, 0.0)]
-    # Charge lane: two thin edge lines and nothing between them but the growing fill.
-    lane('STRIP', [[(-0.5, 0, W), (-0.46, 255, W), (-0.40, 255, W), (-0.36, 0, W)],
-                   [(0.36, 0, W), (0.40, 255, W), (0.46, 255, W), (0.5, 0, W)]], both_ends)
-    # Aim line: a bright core with soft, redder sides.
+    # Charge lane, the hit's whole width from -0.5 to 0.5: an edge line down each
+    # side, running solid to the far end where LANE_BAR joins them.
+    lane('STRIP', [[(-0.5, 20, hot), (-0.478, 255, hot), (-0.458, 255, pale), (-0.436, 255, hot), (-0.40, 0, hot)],
+                   [(0.40, 0, hot), (0.436, 255, hot), (0.458, 255, pale), (0.478, 255, hot), (0.5, 20, hot)]],
+         [(0.0, 0.0), (0.12, 1.0), (1.0, 1.0)])
+    # The ground between them, thinner toward his own feet.
+    lane('LANE_FILL', [[(-0.47, 255, W), (0.47, 255, W)]], [(0.0, 0.3), (0.35, 0.8), (1.0, 1.0)])
+    # Aim line: a pale core in red-orange, with soft sides.
+    lane('AIM', [[(-0.5, 0, hot), (-0.24, 255, hot), (0.0, 255, pale), (0.24, 255, hot), (0.5, 0, hot)]], both_ends)
+    # A plain line with soft sides (the hero's own marks).
     side = (255, 120, 90)
     lane('LINE', [[(-0.5, 0, side), (0.0, 255, W), (0.5, 0, side)]], both_ends)
-    # The part that grows with a wind-up: the rails' cross-section filled in,
-    # brightest at its advancing front.
+    # The part that grows with a wind-up: a band filled in, brightest at its
+    # advancing front.
     lane('FILL', [[(-0.5, 0, W), (-0.40, 255, W), (0.40, 255, W), (0.5, 0, W)]], [(0.0, 0.0), (0.85, 1.0), (1.0, 0.0)])
+
+    # The far end of the lane: 1 wide, in metres along z, ending on z = 0.
+    bar = Mesh(emissive=True)
+    stops = ((-0.30, hot, 0), (-0.17, hot, 255), (-0.09, pale, 255), (0.0, hot, 60))
+    for (z0, c0, al0), (z1, c1, al1) in zip(stops, stops[1:]):
+        bar.poly([(-0.5, 0, z0), (-0.5, 0, z1), (0.5, 0, z1), (0.5, 0, z0)], W, cols=[c0, c1, c1, c0],
+                 alphas=[al0, al1, al1, al0])
+    reg('LANE_BAR', bar)
+
+    # A chevron pointing along +Z: 1 wide, its stroke and rise in metres.
+    chevron = Mesh(emissive=True)
+    for s in (-1, 1):
+        chevron.poly([(0.5 * s, 0, 0.0), (0.0, 0, 0.42), (0.0, 0, 0.18), (0.5 * s, 0, -0.24)], W,
+                     alphas=[110, 255, 255, 110])
+    reg('CHEVRON', chevron)
 
     # Light shaft (loot, portal, level-up): two crossed upright planes, soft at
     # the sides and fading toward the top.

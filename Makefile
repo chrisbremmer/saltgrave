@@ -90,7 +90,7 @@ all: $(ROM).z64
 # ---- Generated art and sound ------------------------------------------------
 # Everything under build/ is produced from the scripts in tools/.
 
-$(GEN)/meshes.c: tools/gen_meshes.py tools/meshlib.py
+$(GEN)/meshes.c: tools/gen_meshes.py tools/meshlib.py $(wildcard tools/art_*.py)
 	@mkdir -p $(GEN)
 	python3 tools/gen_meshes.py $(GEN)
 
@@ -111,6 +111,7 @@ build/fs.stamp: $(ASSETS)/.textures $(ASSETS)/.audio
 	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/floor_a.png $(ASSETS)/floor_b.png $(ASSETS)/wall_a.png $(ASSETS)/wall_b.png $(ASSETS)/wall_c.png $(ASSETS)/trim.png $(ASSETS)/seal.png
 	$(N64_MKSPRITE) -f I4 -o $(FS) $(ASSETS)/water.png $(ASSETS)/tx_*.png
 	$(N64_MKSPRITE) -f RGBA16 -o $(FS) $(ASSETS)/icon_*.png
+	$(N64_MKSPRITE) -f CI4 -o $(FS) $(ASSETS)/hud_*.png
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_small.fnt
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_big.fnt
 	$(N64_MKFONT) --format CI4 -o $(FS) $(ASSETS)/font_title.fnt

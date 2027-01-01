@@ -27,6 +27,8 @@ bool ui_inventory_update(World *w, const MenuInput *m, bool *changed);
 void ui_inventory_draw(const World *w);
 
 // End-of-run screens, drawn over the frozen scene. `frames` counts from entry.
+// Input is ignored for this many frames, and no button is offered before then.
+#define END_SCREEN_LOCK 90
 void ui_death_draw(const World *w, int frames);
 void ui_victory_draw(const World *w, int frames);
 

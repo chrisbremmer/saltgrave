@@ -23,7 +23,7 @@ in the ares emulator.
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
 | `scripts/shots.sh --compare A B` | Before and after sheets for two labels |
-| `scripts/shots.sh --motion LABEL` | 22 strips of each move sampled every few ticks, plus 11 every-tick strips of the contact frames, into `shots/LABEL/` (about 6 minutes) |
+| `scripts/shots.sh --motion LABEL` | 23 strips of each move sampled every few ticks, plus 11 every-tick strips of the contact frames, into `shots/LABEL/`; `index.txt` flags strips that are not clean (about 6 minutes) |
 | `scripts/shots.sh --validate LABEL` | The fixed tour with the RDP validator on; counts its messages |
 | `scripts/run-ares.sh [--4mb] [--mute] [--log FILE] [rom]` | Run a ROM in ares with project-local settings |
 | `scripts/sdk-headers.sh` | Copy the pinned SDK headers to `build/sdk/include` for reading |
@@ -92,7 +92,11 @@ continuously, and never more than three agents at once without asking the user.
 - A telegraph must cover exactly what the rules hit, by one convention: the
   hero is hit when his centre is inside the outline. A charge hits at
   `enemy_radius + PLAYER_RADIUS + 0.15` from its axis (2.8 m across for a
-  normal brute) and runs about 8.8 m or to a wall.
+  normal brute) and runs about 8.8 m or to a wall; the lane is drawn the hit
+  radius further, because the last step of the run still hits that far ahead.
+- The rules' clock (`w->tick`, `state_t`) stops on the death and victory
+  screens while drawing goes on. Anything posed or timed from it freezes there:
+  count such ages in `scene_tick`, and pose a copy of the enemy if it must move.
 - `levelmesh.c` `tile_mats` must list every material `build_tile` emits for a
   tile type, or that material silently does not draw.
 - `shots/` frames are the raw framebuffer. The console's video filter

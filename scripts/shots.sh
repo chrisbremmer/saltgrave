@@ -6,7 +6,8 @@
 #                                -> shots/<label>/motion-<move>.png: eight frames of each move, one every
 #                                   few ticks (the step is printed on each tile and in index.txt), and
 #                                   motion-<move>-contact.png: twelve consecutive ticks around the tick
-#                                   an attack lands (that tile has a red bar)
+#                                   an attack lands (that tile has a red bar). index.txt says when no clean
+#                                   instance of a move came and what is wrong with the one shown
 #   scripts/shots.sh --validate [label]
 #                                -> the stills run with the RDP validator on; prints each distinct
 #                                   validator message and how often it appeared

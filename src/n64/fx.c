@@ -3,11 +3,12 @@
 // Three small fixed pools - meshes (slashes, rings, flashes on the floor),
 // particles and floating numbers - all advanced once per simulation tick so
 // effects run at the same speed whatever the display is doing. Particles live
-// in world space and are drawn as small blended squares over the finished 3D
+// in world space and are drawn as small soft dots over the finished 3D
 // frame, which is far cheaper on the RDP than a quad of geometry each.
 #include <libdragon.h>
 #include "fx.h"
 #include "scene.h"
+#include "hud.h"
 
 #define MAX_MESHFX 40
 #define MAX_PARTICLES 128
@@ -23,6 +24,7 @@ typedef struct {
   float phase;           // flicker offset, radians
   uint8_t mesh, pass;
   int16_t delay, age, life;
+  int16_t hold;          // ticks at full strength before it starts to fade
   V3 pos;
   float yaw, spin;       // radians, radians per tick
   float tilt;
@@ -46,6 +48,9 @@ typedef struct {
   uint8_t font, style;
   char sign;             // '+', '-' or 0
   int8_t dx;             // sideways drift in pixels over its life
+  int8_t x0, y0;         // pixels from the projected point to its centre line and top at birth
+  uint8_t climb;         // pixels it rises over its life
+  int8_t side;           // -1 left, 1 right of its target
   uint8_t owner;         // enemy slot + 1 while further hits may add to it, else 0
   uint8_t quiet;         // ticks since the last hit was added
 } Number;
@@ -73,7 +78,8 @@ static struct { uint8_t state; int16_t t; bool cleft; } hero_seen;
 static int heal_sum, heal_wait;    // small heals are pooled into one number
 static V2 heal_pos;
 #define BURN_POOLS 6
-static struct { V3 at; int16_t sum; uint8_t wait; } burn_pool[BURN_POOLS];   // burn ticks, per target
+static struct { V3 at; int16_t sum; uint8_t wait, owner; bool prior; } burn_pool[BURN_POOLS];   // burn ticks, per target
+static int side_flip;              // which side of its target the next number starts
 static bool boss_up;               // the boss bar is on screen: numbers stay under it
 static Rng rng;
 
@@ -101,6 +107,7 @@ void fx_reset(void)
   memset(&hero_seen, 0, sizeof(hero_seen));
   heal_sum = heal_wait = 0;
   boss_up = false;
+  side_flip = 0;
   memset(burn_pool, 0, sizeof(burn_pool));
   rng_seed(&rng, 0xF00D, 7);
 }
@@ -153,12 +160,16 @@ static void particle(V3 pos, V3 vel, float gravity, int life, int size, color_t 
 
 // A spray of particles from a point. `push` adds a shared sideways velocity,
 // for sparks that fly the way the blow was travelling.
+static const color_t DUST = {150, 142, 128, 255};
+
 static void burst(V3 at, int n, color_t c, float speed, float up, float gravity, int life, int size, V2 push)
 {
   for (int i = 0; i < n; i++) {
     float a = frand(0, TAU), s = frand(0.25f, 1.0f) * speed;
     V3 vel = v3(fm_sinf(a) * s + push.x, frand(0.3f, 1.0f) * up, fm_cosf(a) * s + push.z);
-    color_t tone = RGBA32(mini(255, c.r + rng_range(&rng, 0, 40)), c.g, c.b, 255);
+    int j = rng_range(&rng, 0, 40);
+    int k = c.r == DUST.r && c.g == DUST.g ? j : 0;       // grit varies in shade, sparks in heat
+    color_t tone = RGBA32(mini(255, c.r + j), c.g + k, c.b + k, 255);
     particle(at, vel, gravity, life - rng_range(&rng, 0, life / 3), size, tone);
   }
 }
@@ -175,55 +186,92 @@ static void rise(V2 at, int n, color_t c, float radius, int life)
 
 static Number *number(V3 at, int value, int font, int style, char sign)
 {
-  static const int8_t fan[6] = {0, -13, 12, -6, 17, -18};
-  numbers[next_number] = (Number){at, value, 0, (uint8_t)font, (uint8_t)style, sign,
-                                  fan[next_number % 6], 0, 0};
+  numbers[next_number] = (Number){.pos = at, .value = value, .font = (uint8_t)font, .style = (uint8_t)style,
+                                  .sign = sign, .y0 = (int8_t)-gfx_font_height(font), .climb = 22};
   Number *n = &numbers[next_number];
   next_number = (next_number + 1) % MAX_NUMBERS;
   return n;
 }
 
-// Blows that land on one enemy close together add into one number, which hops
-// back to the blow; a critical among them turns the whole sum gold.
-static void hit_number(const World *w, const Event *e, V3 at)
+// The enemy an event at `pos` belongs to: its slot + 1, or 0.
+static int owner_of(const World *w, int type, V2 pos)
 {
   int owner = 0;
   float best = 4.0f;
   for (int i = 0; i < MAX_ENEMIES; i++) {
     const Enemy *o = &w->enemies[i];
-    if (o->state == ES_NONE || o->type != e->b) continue;
-    float dx = o->pos.x - e->pos.x, dz = o->pos.z - e->pos.z;
+    if (o->state == ES_NONE || o->type != type) continue;
+    float dx = o->pos.x - pos.x, dz = o->pos.z - pos.z;
     if (dx * dx + dz * dz < best) { best = dx * dx + dz * dz; owner = i + 1; }
   }
+  return owner;
+}
+
+// A number for an enemy. It starts just over the health bar, left or right by
+// turns; one target never carries more than two, and blows close together add
+// into one, which hops back to the blow. `at` is the crown of the head, or for
+// the Prior the floor under him: his start out to the side at waist height and
+// drift away, so that his face and pose stay clear.
+static void foe_number(int owner, V3 at, bool prior, int value, bool crit, int style)
+{
+  Number *young = NULL;
+  int live = 0;
   for (int i = 0; owner && i < MAX_NUMBERS; i++) {
     Number *n = &numbers[i];
-    if (n->owner != owner || n->age >= NUMBER_LIFE || n->quiet > MERGE_TICKS) continue;
-    n->pos = at;
-    n->value += e->value;
-    n->age = (int16_t)mini(n->age, 4);
-    n->quiet = 0;
-    if (e->a) { n->font = FONT_BIG; n->style = ST_GOLD; }
+    if (n->owner != owner || n->age >= NUMBER_LIFE) continue;
+    live++;
+    if (!young || n->age < young->age) young = n;
+  }
+  bool merge = young && (live >= 2 || young->quiet <= MERGE_TICKS);
+  int side = merge ? young->side : young ? -young->side : (side_flip++ & 1 ? -1 : 1);
+  if (prior) at = v3(at.x + 0.99f * side, 1.4f, at.z - 0.99f * side);   // 1.4 m along screen-right
+  if (merge) {
+    young->pos = at;
+    young->value += value;
+    young->age = (int16_t)mini(young->age, 4);
+    young->quiet = 0;
+    if (crit) { young->font = FONT_BIG; young->style = ST_GOLD; }
     return;
   }
-  number(at, e->value, e->a ? FONT_BIG : FONT_SMALL, e->a ? ST_GOLD : ST_WHITE, 0)->owner = (uint8_t)owner;
+  Number *n = number(at, value, crit ? FONT_BIG : FONT_SMALL, crit ? ST_GOLD : style, 0);
+  int h = gfx_font_height(n->font);
+  n->owner = (uint8_t)owner;
+  n->side = (int8_t)side;
+  n->x0 = (int8_t)(prior ? 0 : 9 * side);
+  n->y0 = (int8_t)(prior ? -h / 2 : -12 - h);     // the bar sits 10 px over the crown
+  n->dx = (int8_t)((prior ? 14 : 5) * side);
+  n->climb = prior ? 8 : 7;
+}
+
+static void hit_number(const World *w, const Event *e)
+{
+  int owner = owner_of(w, e->b, e->pos);
+  V3 at = v3(e->pos.x, e->b == EN_BRUTE ? 2.65f : 1.95f, e->pos.z);
+  if (owner) at = scene_enemy_head(&w->enemies[owner - 1]);
+  if (e->b == EN_BOSS) at = v3(e->pos.x, 0.0f, e->pos.z);
+  foe_number(owner, at, e->b == EN_BOSS, e->value, e->a != 0, ST_WHITE);
 }
 
 // Burning ticks every few frames for a point or two. Shown one by one they pile
 // up over the target, so each target's ticks are summed and shown once a second.
-static void burn_number(V3 at, int value)
+static void burn_number(const World *w, const Event *e)
 {
+  int owner = owner_of(w, e->b, e->pos);
+  bool prior = e->b == EN_BOSS;
+  V3 at = owner && !prior ? scene_enemy_head(&w->enemies[owner - 1]) : v3(e->pos.x, prior ? 0.0f : 1.95f, e->pos.z);
   int spare = -1;
   for (int i = 0; i < BURN_POOLS; i++) {
     if (burn_pool[i].sum == 0) { if (spare < 0) spare = i; continue; }
-    float dx = burn_pool[i].at.x - at.x, dz = burn_pool[i].at.z - at.z;
-    if (dx * dx + dz * dz > 2.0f) continue;
+    if (burn_pool[i].owner != owner) continue;
     burn_pool[i].at = at;
-    burn_pool[i].sum += (int16_t)value;
+    burn_pool[i].sum += (int16_t)e->value;
     return;
   }
-  if (spare < 0) { number(at, value, FONT_SMALL, ST_EMBER, 0)->dx = 22; return; }
+  if (spare < 0) { foe_number(owner, at, prior, e->value, false, ST_EMBER); return; }
   burn_pool[spare].at = at;
-  burn_pool[spare].sum = (int16_t)value;
+  burn_pool[spare].owner = (uint8_t)owner;
+  burn_pool[spare].prior = prior;
+  burn_pool[spare].sum = (int16_t)e->value;
   burn_pool[spare].wait = 0;
 }
 
@@ -248,7 +296,6 @@ static const color_t SPARK = {255, 225, 150, 255};
 static const color_t GOLD = {245, 205, 90, 255};
 static const color_t TEAL = {90, 230, 205, 255};
 static const color_t BLOOD = {215, 45, 40, 255};
-static const color_t DUST = {150, 142, 128, 255};
 static const color_t HEAL = {110, 230, 120, 255};
 static const color_t VIOLET = {190, 90, 255, 255};
 
@@ -280,9 +327,10 @@ static void foe_slash(const Event *e)
 {
   bool boss = e->b == EN_BOSS, brute = e->b == EN_BRUTE;
   float reach = boss ? 4.8f : brute ? 2.7f : 1.9f;
-  color_t c = boss ? RGBA32(90, 240, 215, 245) : brute ? RGBA32(205, 125, 60, 235) : RGBA32(225, 220, 200, 190);
+  color_t c = boss ? RGBA32(90, 240, 215, 245) : brute ? RGBA32(255, 84, 40, 245) : RGBA32(255, 78, 36, 255);
   MeshFx *m = mesh_fx(MESH_SLASH_FOE, PASS_ALPHA, v3(e->pos.x, boss ? 1.3f : brute ? 1.1f : 0.9f, e->pos.z),
-                      reach * 0.85f, reach, boss ? 7 : brute ? 6 : 5, c);
+                      reach * 0.9f, reach, 7, c);
+  m->hold = 2;
   m->mirror = -1.0f;
   m->spin = -0.08f;
   m->tilt = boss ? -0.06f : -0.16f;
@@ -291,20 +339,19 @@ static void foe_slash(const Event *e)
 
 static void swing(const World *w, const Event *e)
 {
-  int windup, active, recover;
-  player_attack_timing(&w->player, &windup, &active, &recover);
   bool heavy = e->a == 2;
   bool fiery = heavy && w->player.stats.legend[LEG_PYRE_TONGUE];
   float reach = heavy ? 2.9f : 2.4f;
-  color_t c = fiery ? RGBA32(255, 160, 70, 255) : heavy ? RGBA32(255, 220, 130, 255) : RGBA32(255, 205, 135, 245);
-  MeshFx *m = mesh_fx(MESH_SLASH, PASS_ALPHA, v3(e->pos.x, 1.0f, e->pos.z), reach * 0.8f, reach,
-                      heavy ? 7 : 5, c);
+  color_t c = fiery ? RGBA32(255, 185, 120, 255) : heavy ? RGBA32(255, 240, 200, 255) : RGBA32(255, 250, 235, 250);
+  MeshFx *m = mesh_fx(MESH_SLASH, PASS_ALPHA, v3(e->pos.x, 1.0f, e->pos.z), reach * 0.9f, reach,
+                      heavy ? 8 : 7, c);
   m->swing = true;
-  m->delay = (int16_t)windup;
+  m->delay = 1;                       // held back until the blade lands: see fx_tick
+  m->hold = 3;                        // full through contact and the hit pause
   m->yaw = yaw_of(e->dir);
   m->mirror = e->a == 1 ? -1.0f : 1.0f;                 // the backhand comes from the other side
   m->spin = (heavy ? 0.10f : 0.16f) * m->mirror;
-  m->tilt = heavy ? 0.0f : 0.22f * m->mirror;
+  m->tilt = heavy ? 0.0f : (e->a == 1 ? -0.22f : 0.35f);
   m->yaw -= m->spin * 2.0f;
 }
 
@@ -324,10 +371,7 @@ void fx_event(const World *w, const Event *e)
       bool prior = e->b == EN_BOSS;                          // small and faint on him: he must stay teal
       flare(at, prior ? 0.3f : e->a ? 0.6f : 0.35f, prior ? 0.8f : e->a ? 1.3f : 0.8f, e->a ? 5 : 4,
             RGBA32(255, 205, 120, prior ? 80 : e->a ? 230 : 180), prior ? 1.8f : 1.1f);
-      // The Prior's numbers start on his chest: from above his head they would
-      // all be squashed against the underside of his health bar.
-      at.y += e->b == EN_BOSS ? -0.3f : 0.8f;
-      hit_number(w, e, at);
+      hit_number(w, e);
       add_trauma(e->a ? 0.22f : 0.06f);
       break;
     }
@@ -335,8 +379,7 @@ void fx_event(const World *w, const Event *e)
     case EV_BURN:
       at.y = enemy_chest(e->b);
       particle(at, v3(frand(-0.5f, 0.5f), 2.5f, frand(-0.5f, 0.5f)), 0.0f, 12, 2, EMBER);
-      at.y += 0.5f;
-      burn_number(at, e->value);
+      burn_number(w, e);
       break;
 
     case EV_ENEMY_DIE: {
@@ -359,9 +402,15 @@ void fx_event(const World *w, const Event *e)
       if (e->a == ATK_MELEE) {
         foe_slash(e);
         if (e->b != EN_HUSK) add_trauma(e->b == EN_BOSS ? 0.35f : 0.2f);
-      } else if (e->a == ATK_SHOT || e->a == ATK_VOLLEY) {
+      } else if (e->a == ATK_SHOT) {
+        // The muzzle, where the shot is born: a flash, spittle and a kick of air.
+        V3 snout = v3(e->pos.x + e->dir.x * 0.75f, 1.0f, e->pos.z + e->dir.z * 0.75f);
+        flare(snout, 0.35f, 0.95f, 5, RGBA32(200, 255, 100, 235), 0.8f);
+        puff(v3(snout.x, 0.5f, snout.z), 0.7f, 10, 210);
+        burst(snout, 7, enemy_color(e->b), 2.0f, 2.0f, 8.0f, 10, 2, v2_scale(e->dir, 3.5f));
+      } else if (e->a == ATK_VOLLEY) {
         at.y = 1.2f;
-        burst(at, e->a == ATK_VOLLEY ? 14 : 5, enemy_color(e->b), 2.5f, 2.0f, 6.0f, 9, 2, v2_scale(e->dir, 2.5f));
+        burst(at, 14, enemy_color(e->b), 2.5f, 2.0f, 6.0f, 9, 2, v2_scale(e->dir, 2.5f));
       } else if (e->a == ATK_SUMMON) {
         ring(e->pos, 0.6f, 3.6f, 14, with_alpha(VIOLET, 230));
         glow(e->pos, 1.8f, 12, with_alpha(VIOLET, 160));
@@ -370,15 +419,19 @@ void fx_event(const World *w, const Event *e)
       break;
 
     case EV_WALL_SLAM:
-      at.y = 1.2f;
-      burst(at, 18, DUST, 4.5f, 5.0f, 14.0f, 18, 3, v2_scale(e->dir, -3.0f));
+      // Where the shoulder meets the stone, not over his back.
+      at = v3(e->pos.x + e->dir.x * 0.9f, 0.4f, e->pos.z + e->dir.z * 0.9f);
+      burst(at, 14, DUST, 4.5f, 4.0f, 14.0f, 16, 2, v2_scale(e->dir, -1.5f));
       add_trauma(0.55f);
       break;
 
     case EV_PLAYER_HURT: {
       float part = clampf((float)e->value / (float)maxi(1, p->stats.hp_max), 0.0f, 1.0f);
       burst(at, 8, BLOOD, 3.0f, 3.5f, 13.0f, 12, 2, v2_scale(e->dir, 3.0f));
-      number(v3(at.x, 2.2f, at.z), e->value, FONT_BIG, ST_RED, '-');
+      Number *n = number(v3(at.x, 0.0f, at.z), e->value, FONT_BIG, ST_RED, '-');   // by his feet
+      n->x0 = side_flip++ & 1 ? -20 : 20;
+      n->y0 = -5;
+      n->climb = 6;
       add_trauma(0.3f + part * 1.2f);
       hurt_frame(110.0f + part * 300.0f);
       break;
@@ -401,7 +454,7 @@ void fx_event(const World *w, const Event *e)
       const float radius = 3.4f;
       // A white-gold front racing out and a band of fire with a hot inner rim,
       // on which the flames stand.
-      ring(e->pos, 0.6f, radius * 1.08f, 9, RGBA32(255, 225, 140, 255));
+      ring(e->pos, 0.6f, radius * 1.08f, 5, RGBA32(255, 225, 140, 255));   // it leads the fire, and is gone
       mesh_fx(MESH_FIRE_RING, PASS_DECAL, v3(e->pos.x, 0.048f, e->pos.z), radius * 0.6f, radius, 14,
               RGBA32(255, 255, 255, 250))->delay = 1;
       flare(v3(e->pos.x, 1.0f, e->pos.z), 0.6f, 1.5f, 4, RGBA32(255, 190, 90, 190), 1.1f);
@@ -428,7 +481,8 @@ void fx_event(const World *w, const Event *e)
     case EV_LANCE:
       at.y = 1.2f;
       burst(at, 8, EMBER, 1.5f, 1.5f, 3.0f, 9, 2, v2_scale(e->dir, 6.0f));
-      flare(at, 0.5f, 1.2f, 5, RGBA32(255, 180, 80, 220), 0.9f);
+      // At the point of release, clear of his body and arm.
+      flare(v3(at.x + e->dir.x * 1.1f, 1.3f, at.z + e->dir.z * 1.1f), 0.3f, 0.8f, 4, RGBA32(255, 180, 80, 210), 0.9f);
       light(e->pos, RGBA32(200, 110, 40, 255), 6.0f, 5);
       break;
 
@@ -523,6 +577,7 @@ void fx_event(const World *w, const Event *e)
       light(e->pos, RGBA32(80, 220, 200, 255), 12.0f, 18);
       add_trauma(0.9f);
       flash(TEAL, 110.0f);
+      flash_left = 4;                                     // three frames: it is a full-screen blend
       break;
 
     case EV_BOSS_DIE:
@@ -583,12 +638,30 @@ static void watch_hero(const World *w)
   // The lance gathers in the throwing hand over the wind-up.
   if (p->state == PS_LANCE && p->state_t <= 4) {
     float k = p->state_t / 4.0f;
-    V3 hand = v3(p->pos.x + d.z * 0.45f - d.x * 0.35f, 1.9f, p->pos.z - d.x * 0.45f - d.z * 0.35f);
+    // The left hand as draw_player throws with it: from his side up to high and
+    // well behind him (local x +0.34, y 1.54, z -0.94 when fully drawn).
+    float reach = fminf(1.0f, (p->state_t + 1) / 5.0f);
+    float side = -0.40f + 0.74f * reach, back = -0.94f * reach;
+    V3 hand = v3(p->pos.x + d.z * side + d.x * back, 0.9f + 0.64f * reach, p->pos.z - d.x * side + d.z * back);
     flare(hand, 0.3f + 0.5f * k, 0.3f + 0.5f * k, 2, RGBA32(255, 170, 60, 255), 0.8f);
     flare(hand, 0.12f + 0.2f * k, 0.12f + 0.2f * k, 2, RGBA32(255, 235, 170, 255), 0.85f);
     particle(hand, v3(frand(-1.0f, 1.0f), frand(0.2f, 1.5f), frand(-1.0f, 1.0f)), 0.0f, 6, 2, SPARK);
   }
   if (!moved) return;
+
+  // Two short ember streaks hang behind the dash, a new pair each tick.
+  if (p->state == PS_DODGE && p->state_t >= 1 && p->state_t <= 5) {
+    V2 go = p->dodge_dir;
+    for (int i = 0; i < 2; i++) {
+      float off = i ? -0.28f : 0.22f, high = i ? 0.55f : 1.05f, length = i ? 1.0f : 1.35f;
+      MeshFx *m = mesh_fx(MESH_LINE, PASS_ALPHA,
+                          v3(p->pos.x - go.x * (length + 0.25f) + go.z * off, high,
+                             p->pos.z - go.z * (length + 0.25f) - go.x * off),
+                          length, length, 4, RGBA32(255, 132, 44, 145));
+      m->yaw = yaw_of(go);
+      m->mirror = 0.22f / length;                          // mesh_fx scales both ways: narrow it
+    }
+  }
 
   // Dodge: grit in mid-roll and a fuller puff on landing (a swing may cut the
   // roll short just before it).
@@ -604,7 +677,8 @@ static void watch_hero(const World *w)
   // Death: the back strikes the floor.
   if (p->state == PS_DEAD && p->state_t == 17) {
     V3 at = v3(p->pos.x - d.x * 0.4f, 0.12f, p->pos.z - d.z * 0.4f);
-    burst(at, 18, DUST, 3.2f, 2.4f, 8.0f, 18, 3, v2(0, 0));
+    // Meshes only: particles are drawn in play alone, and the run has ended.
+    ring(v2(at.x, at.z), 0.4f, 1.8f, 12, RGBA32(176, 154, 124, 200));
     for (int i = -1; i <= 1; i += 2) {                    // out to both sides of him
       puff(v3(at.x - d.z * 0.8f * i, 0.12f, at.z + d.x * 0.8f * i), 0.95f, 13, 230);
       puff(v3(at.x + d.x * 0.7f * i, 0.12f, at.z + d.z * 0.7f * i), 0.75f, 13, 190);
@@ -624,6 +698,24 @@ static void watch_enemies(const World *w)
     if (!moved || e->state == ES_NONE) continue;
     V2 d = e->facing;
 
+    // The body lands: dust all round it, whichever way it fell.
+    // Both fall on their backs, so the dust is centred behind the feet.
+    if (e->state == ES_DYING && e->type == EN_HUSK && e->state_t == 4) {
+      V2 c = v2_sub(scene_enemy_at(w, e), v2_scale(d, e->elite ? 0.7f : 0.56f));      // half a metre at its drawn size
+      for (int k = -1; k <= 1; k += 2)
+        puff(v3(c.x - d.z * 0.65f * k, 0.1f, c.z + d.x * 0.65f * k), 0.8f, 11, 220);
+      burst(v3(c.x, 0.12f, c.z), 7, DUST, 2.4f, 1.6f, 7.0f, 12, 2, v2(0, 0));
+    } else if (e->state == ES_DYING && e->type == EN_BRUTE && e->state_t == 13) {
+      V2 c = v2_sub(scene_enemy_at(w, e), v2_scale(d, e->elite ? 2.15f : 1.72f));     // a metre and a half at its drawn size
+      ring(c, 0.6f, 2.4f, 11, RGBA32(176, 154, 124, 220));
+      for (int k = 0; k < 4; k++) {
+        float a = TAU * k / 4.0f + 0.5f;
+        puff(v3(c.x + fm_sinf(a) * 1.15f, 0.12f, c.z + fm_cosf(a) * 1.15f), 0.95f, 13, 230);
+      }
+      burst(v3(c.x, 0.15f, c.z), 14, DUST, 4.0f, 2.6f, 10.0f, 16, 3, v2(0, 0));
+      add_trauma(0.2f);
+    }
+
     if (e->type == EN_BRUTE) {
       // The rear (right) foot, where he paws the floor.
       V3 foot = v3(e->pos.x - d.x * 0.7f - d.z * 0.4f, 0.12f, e->pos.z - d.z * 0.7f + d.x * 0.4f);
@@ -637,7 +729,7 @@ static void watch_enemies(const World *w)
         puff(v3(heels.x - d.z * side, 0.15f, heels.z + d.x * side), 0.9f, 11, 215);
       } else if (was == ES_CHARGE && (e->state == ES_RECOVER || e->state == ES_STUNNED)) {
         V3 front = v3(e->pos.x + d.x * 0.5f, 0.15f, e->pos.z + d.z * 0.5f);
-        burst(front, 12, DUST, 4.0f, 3.0f, 12.0f, 16, 3, v2(0, 0));
+        if (e->state == ES_RECOVER) burst(front, 12, DUST, 4.0f, 3.0f, 12.0f, 16, 3, v2(0, 0));   // a wall has its own
         ring(e->pos, 0.5f, 2.0f, 10, RGBA32(190, 172, 145, 210));
         add_trauma(0.25f);
       }
@@ -673,10 +765,13 @@ void fx_tick(const World *w)
     MeshFx *m = &meshes[i];
     if (!m->active) continue;
     if (m->delay > 0) {
+      // A sword arc waits on the rules, not a count of ticks, so that a hit
+      // pause during the wind-up cannot put it ahead of the blade.
+      if (m->swing && w->player.state == PS_ATTACK && !w->player.hit_done) continue;
       if (--m->delay > 0) continue;
       if (m->swing) {
-        // The blade is about to land: if the swing was interrupted there is
-        // no arc; otherwise draw it from where the hero now stands.
+        // The blade lands: if the swing was interrupted there is no arc;
+        // otherwise draw it from where the hero now stands.
         if (w->player.state != PS_ATTACK) { m->active = false; continue; }
         m->pos.x = w->player.pos.x;
         m->pos.z = w->player.pos.z;
@@ -713,8 +808,13 @@ void fx_tick(const World *w)
   }
 
   for (int i = 0; i < MAX_NUMBERS; i++) {
-    if (numbers[i].age < NUMBER_LIFE) numbers[i].age++;
-    if (numbers[i].quiet < 255) numbers[i].quiet++;
+    Number *n = &numbers[i];
+    if (n->age < NUMBER_LIFE) n->age++;
+    if (n->quiet < 255) n->quiet++;
+    // Stays over its target's health bar as the target moves (the Prior's drift free).
+    if (!n->owner) continue;
+    const Enemy *o = &w->enemies[n->owner - 1];
+    if (enemy_targetable(o) && o->type != EN_BOSS) n->pos = scene_enemy_head(o);
   }
 
   boss_up = false;
@@ -726,7 +826,7 @@ void fx_tick(const World *w)
 
   for (int i = 0; i < BURN_POOLS; i++)
     if (burn_pool[i].sum > 0 && ++burn_pool[i].wait >= 30) {
-      number(burn_pool[i].at, burn_pool[i].sum, FONT_SMALL, ST_EMBER, 0)->dx = 22;
+      foe_number(burn_pool[i].owner, burn_pool[i].at, burn_pool[i].prior, burn_pool[i].sum, false, ST_EMBER);
       burn_pool[i].sum = 0;
     }
 
@@ -759,7 +859,8 @@ void fx_draw_world(void)
     float ease = 1.0f - (1.0f - t) * (1.0f - t);          // fast at first, then settling
     float s = m->s0 + (m->s1 - m->s0) * ease;
     color_t c = m->color;
-    if (m->pass != PASS_GLOW) c.a = (uint8_t)(c.a * (1.0f - t * t));
+    float gone = m->age <= m->hold ? 0.0f : (float)(m->age - m->hold) / (float)(m->life - m->hold);
+    if (m->pass != PASS_GLOW) c.a = (uint8_t)(c.a * (1.0f - gone * gone));
     Xf turn = m->facing ? xf_mul(xf_rot_y(TAU / 8), xf_rot_x(0.733f))
             : m->flame  ? xf_mul(xf_rot_y(TAU / 8), xf_rot_z(m->tilt))
                         : xf_mul(xf_rot_y(m->yaw + m->spin * m->age), xf_rot_z(m->tilt));
@@ -777,11 +878,29 @@ void fx_draw_world(void)
   }
 }
 
-void fx_draw_2d(void)
+// The dot every particle is drawn with: solid at the heart, gone at the rim.
+static void dot_upload(void)
 {
-  if (flash_alpha > 6.0f)
+  static uint8_t texels[8 * 8] __attribute__((aligned(16)));
+  static bool made;
+  if (!made) {
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 8; x++) {
+        float dx = (x - 3.5f) / 4.0f, dy = (y - 3.5f) / 4.0f;
+        texels[y * 8 + x] = (uint8_t)(255.0f * clampf((1.0f - dx * dx - dy * dy) * 1.5f, 0.0f, 1.0f));
+      }
+    data_cache_hit_writeback(texels, sizeof(texels));
+    made = true;
+  }
+  surface_t dot = surface_make_linear(texels, FMT_I8, 8, 8);
+  rdpq_tex_upload(TILE0, &dot, NULL);
+}
+
+void fx_draw_2d(bool play)
+{
+  if (play && flash_alpha > 6.0f)
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, with_alpha(flash_color, (int)fminf(flash_alpha, 150.0f)));
-  if (hurt_alpha > 10.0f) {
+  if (play && hurt_alpha > 10.0f) {
     color_t c = with_alpha(BLOOD, (int)fminf(hurt_alpha, 200.0f));
     const float t = 7;
     gfx_rect(0, 0, SCREEN_W, t, c);
@@ -790,33 +909,54 @@ void fx_draw_2d(void)
     gfx_rect(SCREEN_W - t, t, SCREEN_W, SCREEN_H - t, c);
   }
 
-  // One mode setup for every particle, then just a colour and a rectangle each.
+  // One mode setup and one tiny texture for every particle, then just a colour
+  // and a rectangle each.
   rdpq_set_mode_standard();
-  rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+  rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
   rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+  rdpq_mode_filter(FILTER_BILINEAR);
+  dot_upload();
   for (int i = 0; i < MAX_PARTICLES; i++) {
     const Particle *q = &parts[i];
     if (q->life <= 0) continue;
     float sx, sy;
     if (!gfx_project(q->pos, &sx, &sy)) continue;
     float k = (float)q->life / (float)q->life_max;
-    float half = (k > 0.4f ? q->size : 1) * 0.5f;
+    float half = (k > 0.4f ? q->size : 1) * 0.6f + 0.6f;    // wider than its square, and soft
     if (sx < half || sy < half || sx > SCREEN_W - half || sy > SCREEN_H - half) continue;
     rdpq_set_prim_color(RGBA32(q->r, q->g, q->b, (int)(255 * fminf(1.0f, k * 1.6f))));
-    rdpq_fill_rectangle(sx - half, sy - half, sx + half, sy + half);
+    rdpq_texture_rectangle_scaled(TILE0, sx - half, sy - half, sx + half, sy + half, 0, 0, 8, 8);
   }
+  // Back to the flat blended state that gfx_rect() believes is still loaded.
+  rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+  if (!play) return;                                   // an end screen has its own words
 
+  // Numbers keep off each other and out of the pickup log's corner.
+  struct { float x0, y0, x1, y1; } used[MAX_NUMBERS];
+  int used_n = 0;
   for (int i = 0; i < MAX_NUMBERS; i++) {
     const Number *n = &numbers[i];
     if (n->age >= NUMBER_LIFE) continue;
     float sx, sy;
     if (!gfx_project(n->pos, &sx, &sy)) continue;
-    float t = (float)n->age / NUMBER_LIFE;
+    float t = (float)n->age / NUMBER_LIFE, mark = sy;
     float rise = 1.0f - (1.0f - t) * (1.0f - t);
     // Full brightness to the end: it leaves by jumping upward, then is gone.
-    sy -= 22.0f * rise + gfx_font_height(n->font) + 3.0f * maxi(0, n->age - (NUMBER_LIFE - 4));
-    sx += n->dx * rise;
+    sy += n->y0 - n->climb * rise - 3.0f * maxi(0, n->age - (NUMBER_LIFE - 4));
+    sx += n->x0 + n->dx * rise;
+    float high = gfx_font_height(n->font);
+    int digits = n->sign ? 2 : 1;
+    for (int v = n->value; v >= 10; v /= 10) digits++;
+    float half = digits * (n->font == FONT_SMALL ? 3.5f : 4.5f);
+    for (int k = 0; k < used_n; k++)
+      if (sx + half > used[k].x0 && sx - half < used[k].x1 && sy + high - 3 > used[k].y0 && sy + 3 < used[k].y1)
+        sy = used[k].y0 - high + 2;
+    // Below the log, and no higher than just under its own target's health bar.
+    if (sx + half > 180 && sx - half < SAFE_R && sy + high > 30 && sy < 62) sy = fmaxf(63.0f, mark - 7.0f);
     if (sx < 24 || sx > SCREEN_W - 24 || sy < 16 || sy > SCREEN_H - 40) continue;
+    used[used_n].x0 = sx - half, used[used_n].x1 = sx + half;
+    used[used_n].y0 = sy, used[used_n].y1 = sy + high;
+    used_n++;
     if (n->sign) gfx_text(n->font, n->style, AL_CENTER, sx, sy, "%c%d", n->sign, (int)n->value);
     else gfx_text(n->font, n->style, AL_CENTER, sx, sy, "%d", (int)n->value);
   }

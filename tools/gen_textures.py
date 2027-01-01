@@ -139,7 +139,7 @@ MOSS = (58, 84, 52)
 SALT = (226, 226, 214)
 
 
-def weather(c, rnd, n1, n2, moss=0.5, salt=70, cracks=5):
+def weather(c, rnd, n1, n2, moss=0.5, salt=70, cracks=5, crack=0.45):
     """Shared ageing pass: moss in the dark joints, cracks, salt specks."""
     S = c.s
     for y in range(S):
@@ -154,7 +154,7 @@ def weather(c, rnd, n1, n2, moss=0.5, salt=70, cracks=5):
         x, y = rnd.randrange(S), rnd.randrange(S)
         dx, dy = rnd.choice([(1, 0), (0, 1), (1, 1), (1, -1)])
         for _ in range(rnd.randrange(6, 15)):
-            c.mul(x, y, 0.45)
+            c.mul(x, y, crack)
             c.mul(x + 1, y + 1, 1.12)
             if rnd.random() < 0.45:
                 x += rnd.choice([-1, 0, 1])
@@ -176,20 +176,20 @@ def tex_floor_a(path):
             x1 = cuts[(i + 1) % len(cuts)]
             if x1 <= x0:
                 x1 += S
-            base = rnd.uniform(0.56, 0.80)
-            hue = rnd.choice([(1.0, 1.0, 1.0), (1.06, 1.0, 0.92), (0.94, 1.0, 1.04), (1.0, 0.97, 0.90)])
+            base = rnd.uniform(0.62, 0.74)
+            hue = rnd.choice([(1.0, 1.0, 1.0), (1.03, 1.0, 0.96), (0.97, 1.0, 1.02), (1.0, 0.985, 0.95)])
             for y in range(y0, y1):
                 for x in range(x0, x1):
                     k = n1[(y % S) * S + x % S]
-                    v = base + (k - 0.5) * 0.20 + (n2[(y % S) * S + x % S] - 0.5) * 0.12
+                    v = base + (k - 0.5) * 0.11 + (n2[(y % S) * S + x % S] - 0.5) * 0.07
                     edge = min(x - x0, x1 - 1 - x, y - y0, y1 - 1 - y)
                     if edge == 0:
-                        v = 0.39 + rnd.uniform(-0.03, 0.03)      # soft joints: the grid stays quiet
+                        v = 0.52 + rnd.uniform(-0.02, 0.02)      # joints three quarters of the stone
                     elif edge == 1:
-                        v += 0.07 if (x - x0 == 1 or y - y0 == 1) else -0.07
+                        v += 0.04 if (x - x0 == 1 or y - y0 == 1) else -0.04
                     col = ramp(STONE, v)
                     c.put(x, y, tuple(col[j] * hue[j] for j in range(3)))
-    weather(c, rnd, n1, n2, cracks=3)
+    weather(c, rnd, n1, n2, cracks=2, crack=0.72, salt=40)
     c.save(path)
 
 
@@ -207,7 +207,7 @@ def tex_floor_b(path):
         for x in range(S):
             lx, ly = x % 32, y % 32
             k = n1[y * S + x]
-            v = 0.52 + (k - 0.5) * 0.22 + (n2[y * S + x] - 0.5) * 0.14
+            v = 0.53 + (k - 0.5) * 0.11 + (n2[y * S + x] - 0.5) * 0.08
             edge = min(lx, 31 - lx, ly, 31 - ly)
             d = abs(lx - 15.5) + abs(ly - 15.5)                     # diamond distance
             quarter = x // 32 + y // 32 * 2
@@ -216,32 +216,32 @@ def tex_floor_b(path):
                 x0, x1, y0, y1 = 0, 31, 0, 31
                 if quarter == 2:
                     y0, y1 = (0, 14) if ly < 15 else (15, 31)
-                    v += 0.04 if ly < 15 else -0.04
+                    v += 0.02 if ly < 15 else -0.02
                 elif quarter == 3:
                     x0, x1 = (0, 18) if lx < 19 else (19, 31)
-                    v += -0.03 if lx < 19 else 0.05
+                    v += -0.015 if lx < 19 else 0.025
                     if lx >= 19:
                         y0, y1 = (0, 20) if ly < 21 else (21, 31)
                 edge = min(lx - x0, x1 - lx, ly - y0, y1 - ly)
                 if edge == 0:
-                    col = ramp(slate, 0.28)
+                    col = ramp(slate, 0.40)
                 elif edge == 1:
-                    col = ramp(slate, v + (0.08 if (lx - x0 == 1 or ly - y0 == 1) else -0.08))
+                    col = ramp(slate, v + (0.04 if (lx - x0 == 1 or ly - y0 == 1) else -0.04))
                 else:
                     col = ramp(slate, v)
                 c.put(x, y, col)
                 continue
             if edge == 0:
-                col = ramp(slate, 0.28)
+                col = ramp(slate, 0.40)
             elif edge == 1:
-                col = ramp(slate, v + (0.09 if (lx == 1 or ly == 1) else -0.09))
+                col = ramp(slate, v + (0.045 if (lx == 1 or ly == 1) else -0.045))
             elif 10.0 <= d < 12.5 or d < 2.5 or (edge in (4, 5) and d > 16):
                 col = ramp(ochre, v + 0.12 - (0.25 if k > 0.66 else 0.0))    # worn inlay
                 col = tuple(a * 0.68 + b * 0.32 for a, b in zip(col, ramp(slate, v - 0.04)))   # sunk into the stone
             else:
                 col = ramp(slate, v - 0.04)
             c.put(x, y, col)
-    weather(c, rnd, n1, n2, moss=0.25, salt=40, cracks=4)
+    weather(c, rnd, n1, n2, moss=0.25, salt=25, cracks=2, crack=0.72)
     c.save(path)
 
 
@@ -569,94 +569,78 @@ def tex_art(out_dir):
 # 16x16, drawn as ASCII: '#' bright, '+' mid, '.' dark outline, ' ' clear.
 
 ICONS = {
-    'icon_sweep': [
+    # The four skill glyphs: 14x14 in colour, clear in the top-left corner where
+    # the button letter sits. Each also gets a grey "_off" twin.
+    'icon_sweep': [             # a ring of fire, open where it has yet to sweep
         "                ",
-        "      ....      ",
-        "    ..####..    ",
-        "   .##++++##.   ",
-        "  .#++....++#.  ",
-        "  .#+.    .+#.  ",
-        " .#+.  ..  .+#. ",
-        " .#+. .##. .+#. ",
-        " .#+. .##. .+#. ",
-        " .#+.  ..  .+#. ",
-        "  .#+.    .+#.  ",
-        "  .#++....++#.  ",
-        "   .##++++##.   ",
-        "    ..####..    ",
-        "      ....      ",
-        "                ",
-    ],
-    'icon_lance': [
-        "                ",
-        "           .... ",
-        "          .###. ",
-        "         .####. ",
-        "        .###+.  ",
-        "       .##+..   ",
-        "      .##+.     ",
-        "     .#++.      ",
-        "    .#+..       ",
-        "   .#+.         ",
-        "  .++.          ",
-        " .++.           ",
-        " ...            ",
-        "                ",
-        "                ",
+        "         .      ",
+        "       ..y.     ",
+        "       oooy. .  ",
+        "        .yooy.  ",
+        "          .yoo. ",
+        " ..    ..  .ooy.",
+        " .y.  .yy.  .oo.",
+        " .oy. .yy.  .oo.",
+        " .oo.  ..   .oy.",
+        " .ooy.     .yo. ",
+        "  .ooy.. ..yoo. ",
+        "  ..oooyyyooo.  ",
+        "    ..ooooo..   ",
+        "      .....     ",
         "                ",
     ],
-    'icon_dodge': [
+    'icon_lance': [             # a fire spear in flight
         "                ",
+        "         ...... ",
+        "         .yy##. ",
+        "          .y##. ",
+        "         .yoy#. ",
+        "        .tooyy. ",
+        "       .tb..o.  ",
+        "      .tb.  .   ",
+        "     .tb.       ",
+        "    .tb.        ",
+        "  ..tb.         ",
+        " .oob.          ",
+        " .yoo.          ",
+        " .yy..          ",
+        " ....           ",
         "                ",
-        "        ..      ",
-        "        .#.     ",
-        " ....   .##.    ",
-        " .++.....###.   ",
-        " .++.########.  ",
-        " .++.#########. ",
-        " .++.########.  ",
-        " .++.....###.   ",
-        " ....   .##.    ",
-        "        .#.     ",
-        "        ..      ",
+    ],
+    'icon_dodge': [             # a boot at a run
         "                ",
+        "         ...... ",
+        "         .tttt. ",
+        "         .bbbb. ",
+        "         .tbbb. ",
+        "         .tbbb. ",
+        "         .tbbb. ",
+        "  ..... ..tbbb. ",
+        "  .sss. .tbbbb..",
+        "   .....tbbbbbb.",
+        "  .ssss.bbbbbbb.",
+        "   .....+++++++.",
+        "    .ss.++.++++.",
+        "    ............",
         "                ",
         "                ",
     ],
-    'icon_potion': [
+    'icon_potion': [            # the flask, to the right of its letter and count
         "                ",
-        "      ....      ",
-        "      .++.      ",
-        "     ......     ",
-        "      .##.      ",
-        "      .##.      ",
-        "     .####.     ",
-        "    .######.    ",
-        "   .###++###.   ",
-        "   .##++++##.   ",
-        "   .#++++++#.   ",
-        "   .#++++++#.   ",
-        "   .##++++##.   ",
-        "    .######.    ",
-        "     ......     ",
-        "                ",
-    ],
-    'icon_flame': [             # stands before the Ember count on the HUD
-        "                ",
-        "    .           ",
-        "   .+.          ",
-        "   .++.         ",
-        "  .++#+. .      ",
-        "  .+##+..+.     ",
-        " .++##++++.     ",
-        " .+####++.      ",
-        " .+####++.      ",
-        " .++##++..      ",
-        "  .++++..       ",
-        "   ....         ",
-        "                ",
-        "                ",
-        "                ",
+        "          ....  ",
+        "          .tt.  ",
+        "          .bb.  ",
+        "         ..##.. ",
+        "          .##.  ",
+        "         .#++#. ",
+        "        .#++++#.",
+        "        .pppppp.",
+        "        .prrrrr.",
+        "        .prrrrr.",
+        "        .prrrrr.",
+        "        .rrrrrr.",
+        "         .rrrr. ",
+        "          ....  ",
         "                ",
     ],
     'icon_weapon': [
@@ -735,14 +719,111 @@ def epx_rows(rows):
     return out
 
 
-def write_icon(path, rows):
+ICON_INK = {
+    '#': (255, 255, 255), '+': (150, 150, 150), '.': (16, 14, 18),
+    'o': (244, 124, 32), 'y': (255, 214, 96), 'r': (214, 44, 44), 'p': (255, 138, 124),
+    'b': (168, 104, 56), 't': (232, 178, 112), 's': (196, 208, 232),
+}
+
+
+def write_icon(path, rows, off=False):
+    """`off` writes the same glyph in dim greys, for a skill that cannot be used."""
     px = []
     for row in rows:
         assert len(row) in (16, 32), (path, row)
         for ch in row:
-            px += {'#': [255, 255, 255, 255], '+': [150, 150, 150, 255],
-                   '.': [16, 14, 18, 255], ' ': [0, 0, 0, 0]}[ch]
+            if ch == ' ':
+                px += [0, 0, 0, 0]
+                continue
+            c = ICON_INK[ch]
+            if off and ch != '.':
+                g = int((c[0] * 3 + c[1] * 5 + c[2] * 2) / 10 * 0.35) + 44
+                c = (g, g, g + 8)
+            px += [c[0], c[1], c[2], 255]
     write_png(path, len(rows[0]), len(rows), px, 4)
+
+
+# ---- HUD plates ----------------------------------------------------------------
+# The parts of the overlay that never change, baked into CI4 sprites (16 colours
+# at most) so that they cost one blit instead of dozens of rectangles. The layout
+# numbers are mirrored in src/n64/hud.c.
+
+HUD_OUTLINE, HUD_PLATE, HUD_LIT, HUD_DARK = (4, 3, 6), (13, 11, 17), (128, 120, 112), (62, 56, 58)
+HUD_BRASS, HUD_SHINE, HUD_EDGE = (150, 122, 78), (232, 216, 170), (96, 88, 76)
+
+
+class HudImage:
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.px = [0] * (w * h * 4)
+
+    def fill(self, x0, y0, x1, y1, c):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                self.px[(y * self.w + x) * 4:(y * self.w + x) * 4 + 4] = [c[0], c[1], c[2], 255]
+
+    def box(self, x0, y0, x1, y1, c):
+        self.fill(x0, y0, x1, y0 + 1, c)
+        self.fill(x0, y1 - 1, x1, y1, c)
+        self.fill(x0, y0, x0 + 1, y1, c)
+        self.fill(x1 - 1, y0, x1, y1, c)
+
+    def stamp(self, x, y, rows, ink):
+        for j, row in enumerate(rows):
+            for i, ch in enumerate(row):
+                if ch != ' ':
+                    self.fill(x + i, y + j, x + i + 1, y + j + 1, ink[ch])
+
+    def frame(self):
+        """The iron frame with brass studs that every HUD plate shares."""
+        w, h = self.w, self.h
+        self.fill(0, 0, w, h, HUD_PLATE)
+        self.box(0, 0, w, h, HUD_OUTLINE)
+        self.fill(1, 1, w - 1, 3, HUD_LIT)
+        self.fill(1, 3, 3, h - 1, HUD_LIT)
+        self.fill(3, h - 3, w - 1, h - 1, HUD_DARK)
+        self.fill(w - 3, 3, w - 1, h - 3, HUD_DARK)
+
+    def studs(self):
+        for x in (0, self.w - 5):
+            for y in (0, self.h - 5):
+                self.fill(x, y, x + 5, y + 5, HUD_OUTLINE)
+                self.fill(x + 1, y + 1, x + 4, y + 4, HUD_BRASS)
+                self.fill(x + 1, y + 1, x + 3, y + 2, HUD_SHINE)
+
+    def save(self, path):
+        write_png(path, self.w, self.h, self.px, 4)
+
+
+def write_hud_plates(out):
+    # The hero's plate: level well, then a marked socket each for health, Ember
+    # and experience.
+    v = HudImage(110, 36)
+    v.frame()
+    v.box(3, 3, 107, 33, HUD_DARK)
+    v.fill(5, 5, 22, 31, (38, 30, 22))
+    v.box(5, 5, 22, 31, HUD_BRASS)
+    violet = (172, 164, 248)
+    v.stamp(24, 7, [" ## ## ", "#++#+##", "#+#####", "#######", " ##### ", "  ###  ", "   #   "],
+            {'#': (214, 44, 44), '+': (255, 138, 124)})
+    v.stamp(25, 18, ["  #  ", "  ## ", " ### ", "##+##", "#+++#", "#+++#", " ### "],
+            {'#': (244, 124, 32), '+': (255, 214, 96)})
+    v.stamp(24, 25, ["#   # ### ", "#   # #  #", " # #  #  #", "  #   ### ", " # #  #   ", "#   # #   ",
+                     "#   # #   "], {'#': violet})
+    for x0, y0, x1, y1 in ((33, 4, 105, 17), (33, 19, 85, 26), (33, 27, 105, 32)):
+        v.fill(x0, y0, x1, y1, HUD_OUTLINE)
+        v.box(x0, y0, x1, y1, HUD_EDGE)
+    for i in range(1, 10):                      # tenths, ticked over the XP socket
+        v.fill(33 + 7 * i, 27, 34 + 7 * i, 28, HUD_SHINE)
+    v.studs()
+    v.save(os.path.join(out, 'hud_vitals.png'))
+
+    # The boss bar: the same frame round one long channel.
+    b = HudImage(170, 16)
+    b.frame()
+    b.fill(4, 3, 166, 13, HUD_OUTLINE)
+    b.studs()
+    b.save(os.path.join(out, 'hud_boss.png'))
 
 
 # ---- Fonts ----------------------------------------------------------------------
@@ -1275,6 +1356,8 @@ def main():
     tex_art(out)
     for name, rows in ICONS.items():
         write_icon(os.path.join(out, name + '.png'), rows)
+    for name in ('icon_sweep', 'icon_lance', 'icon_dodge', 'icon_potion'):
+        write_icon(os.path.join(out, name + '_off.png'), ICONS[name], off=True)
     for name in ('icon_weapon', 'icon_armor', 'icon_charm'):     # inventory detail panel
         write_icon(os.path.join(out, name + '_big.png'), epx_rows(ICONS[name]))
     ascii_all = list(range(32, 127))
@@ -1282,6 +1365,7 @@ def main():
     write_font(out, 'font_big', 'big', ascii_all)
     write_font(out, 'font_title', 'title', [32] + list(range(65, 91)))
     write_emblem(os.path.join(out, 'icon_emblem.png'))
+    write_hud_plates(out)
     print('gen_textures: wrote 16 textures, %d icons, 3 fonts to %s' % (len(ICONS) + 3, out))
 
 

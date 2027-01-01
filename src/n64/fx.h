@@ -15,7 +15,7 @@ void fx_tick(const World *w);                       // once per simulation tick
 void fx_draw_world(void);
 // Particles, damage numbers and the screen flash. Call after gfx_render_world,
 // before the HUD.
-void fx_draw_2d(void);
+void fx_draw_2d(bool play);   // play: also the screen flashes and floating numbers
 
 // Camera offset for this tick's screen shake, in metres.
 V3 fx_shake(void);

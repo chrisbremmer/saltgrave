@@ -30,7 +30,14 @@ typedef struct {
   int16_t age;
 } LogLine;
 
-static sprite_t *icons[HUD_SLOTS];
+// A HUD group that fades while a body stands under it.
+typedef struct {
+  float a;               // opacity
+  uint8_t hold;          // frames it stays faded after the last body left
+} Group;
+
+static sprite_t *icons[HUD_SLOTS], *icons_off[HUD_SLOTS];
+static sprite_t *vitals_plate, *boss_plate;
 static Banner banners[BANNER_QUEUE];
 static int banner_count, banner_age;
 static LogLine logs[LOG_LINES];
@@ -43,11 +50,9 @@ static bool boss_named;              // the title card has been shown for this b
 static int boss_down_age;            // ticks since the boss died, up to QUIET_TICKS
 static bool banner_top;              // the banner on screen is top right, not bottom left
 static float banner_y1;              // its lower edge
-static float slots_a;                // how solid the skill boxes are drawn
+static Group vitals_g, slots_g, boss_g;
 static float plate_a = 1.0f;         // opacity of the frame being drawn
-static sprite_t *flame_icon;
 
-static const color_t PANEL = {10, 8, 14, 176};
 static const color_t EDGE = {96, 88, 76, 255};
 static const color_t PLATE = {13, 11, 17, 226};      // interior of a framed panel
 
@@ -126,7 +131,12 @@ void hud_init(void)
   icons[SLOT_SWEEP] = sprite_load("rom:/icon_sweep.sprite");
   icons[SLOT_LANCE] = sprite_load("rom:/icon_lance.sprite");
   icons[SLOT_FLASK] = sprite_load("rom:/icon_potion.sprite");
-  flame_icon = sprite_load("rom:/icon_flame.sprite");
+  icons_off[SLOT_DODGE] = sprite_load("rom:/icon_dodge_off.sprite");
+  icons_off[SLOT_SWEEP] = sprite_load("rom:/icon_sweep_off.sprite");
+  icons_off[SLOT_LANCE] = sprite_load("rom:/icon_lance_off.sprite");
+  icons_off[SLOT_FLASK] = sprite_load("rom:/icon_potion_off.sprite");
+  vitals_plate = sprite_load("rom:/hud_vitals.sprite");
+  boss_plate = sprite_load("rom:/hud_boss.sprite");
 }
 
 static void banner(int style, const char *title, const char *sub)
@@ -172,7 +182,7 @@ void hud_reset(const World *w)
   boss_named = false;
   boss_down_age = QUIET_TICKS;
   banner_top = false;
-  slots_a = 1.0f;
+  vitals_g = slots_g = boss_g = (Group){1.0f, 0};
 
   char title[28];
   snprintf(title, sizeof(title), "Depth %d", w->depth + 1);
@@ -274,18 +284,24 @@ static void text_a(int style, float a, int align, float x, float y, const char *
   gfx_text(FONT_SMALL, style, align, x, y, "%s", text);
 }
 
-// A framed bar: `lag` is drawn pale behind `fill` to show what was just lost.
-static void bar(float x, float y, float w, float h, float fill, float lag, color_t color, float a)
+// What a bar holds: `lag` is drawn pale behind `fill` to show what was just lost.
+static void bar_fill(float x, float y, float w, float h, float fill, float lag, color_t color, float a)
 {
-  gfx_rect(x - 1, y - 1, x + w + 1, y + h + 1, faded(RGBA32(8, 6, 10, 210), a));
   lag = clampf(lag, 0.0f, 1.0f);
   fill = clampf(fill, 0.0f, 1.0f);
   if (lag > fill) gfx_rect(x + w * fill, y, x + w * lag, y + h, faded(RGBA32(235, 225, 200, 255), a));
   if (fill > 0.0f) {
     gfx_rect(x, y, x + w * fill, y + h, faded(color, a));
-    gfx_rect(x, y, x + w * fill, y + 2, faded(RGBA32(mini(255, color.r + 50), mini(255, color.g + 50),
-                                                     mini(255, color.b + 50), 255), a));
+    gfx_rect(x, y, x + w * fill, y + (h > 3 ? 2 : 1),
+             faded(RGBA32(mini(255, color.r + 50), mini(255, color.g + 50), mini(255, color.b + 50), 255), a));
   }
+}
+
+// A framed bar.
+static void bar(float x, float y, float w, float h, float fill, float lag, color_t color, float a)
+{
+  gfx_rect(x - 1, y - 1, x + w + 1, y + h + 1, faded(RGBA32(8, 6, 10, 210), a));
+  bar_fill(x, y, w, h, fill, lag, color, a);
   gfx_frame_rect(x - 1, y - 1, x + w + 1, y + h + 1, faded(EDGE, a));
 }
 
@@ -295,14 +311,14 @@ static void bar(float x, float y, float w, float h, float fill, float lag, color
 #define SLOT_PITCH 20
 #define SLOT_Y (SAFE_B - SLOT_SIZE)
 #define SLOT_X (SAFE_R - (SLOT_PITCH * (HUD_SLOTS - 1) + SLOT_SIZE))
-#define VIT_R (SAFE_X + 106)      // right and lower edges of the hero's plate
-#define VIT_B (SAFE_Y + 30)
-#define BAR_X (SAFE_X + 26)
-#define BAR_W 74
-#define EMBER_W 44
-#define BOSS_X0 24                // the boss bar, bottom left while he lives
-#define BOSS_X1 206
-#define BOSS_Y 217                // its foot is on the safe margin
+#define VIT_R (SAFE_X + 110)      // right and lower edges of the hero's plate
+#define VIT_B (SAFE_Y + 36)
+#define BAR_X (SAFE_X + 34)       // the sockets baked into hud_vitals (gen_textures.py)
+#define BAR_W 70
+#define EMBER_W 50
+#define BOSS_X0 24                // the boss bar (hud_boss), bottom left while he lives
+#define BOSS_X1 (BOSS_X0 + 170)
+#define BOSS_Y (SAFE_B - 16)      // its foot is on the safe margin
 #define PROMPT_Y 172
 
 // Whether any of three heights up a body lands inside a group, allowing `pad`
@@ -328,43 +344,69 @@ static int fighters_in(const World *w, float x0, float y0, float x1, float y1)
   return n;
 }
 
-// A group gives way to whoever stands under it, easing over a few frames.
-static void ease_group(float *a, bool covered)
+// The height of a body as it is drawn: a husk stoops well below the height its
+// warnings are hung from, and the Prior's mitre stops short of it too.
+static float body_top(const Enemy *e)
 {
-  *a += clampf((covered ? 0.6f : 1.0f) - *a, -0.14f, 0.14f);
+  static const float crown[EN_TYPE_COUNT] = {0.76f, 1.0f, 1.0f, 0.85f};
+  return scene_enemy_head(e).y * crown[e->type];
+}
+
+// Whether a living enemy's body, head to feet and as wide as it is drawn, comes
+// within `pad` pixels of a rectangle; the hero counts too if `hero` is set.
+static bool body_over(const World *w, bool hero, float x0, float y0, float x1, float y1, float pad)
+{
+  static const float wide[EN_TYPE_COUNT] = {10, 12, 20, 28};       // half widths in pixels
+  for (int i = hero ? -1 : 0; i < MAX_ENEMIES; i++) {
+    const Enemy *e = i < 0 ? NULL : &w->enemies[i];
+    if (e && !enemy_alive(e)) continue;
+    V2 pos = e ? e->pos : w->player.pos;
+    float top = e ? body_top(e) : 1.6f;
+    float half = e ? wide[e->type] * (e->elite ? 1.25f : 1.0f) : 9.0f;
+    float fx, fy, hx, hy;
+    if (!gfx_project(v3(pos.x, 0.0f, pos.z), &fx, &fy) || !gfx_project(v3(pos.x, top, pos.z), &hx, &hy)) continue;
+    if (fminf(fx, hx) - half < x1 + pad && fmaxf(fx, hx) + half > x0 - pad &&
+        hy < y1 + pad && fy + 4 > y0 - pad) return true;
+  }
+  return false;
+}
+
+// A group gives way to whoever stands under it. It fades as soon as a body comes
+// within 8 px, and returns only once all have been 18 px clear for half a second,
+// so one pacing along its edge does not make it flicker.
+static void give_way(Group *g, const World *w, bool hero, float x0, float y0, float x1, float y1)
+{
+  if (body_over(w, hero, x0, y0, x1, y1, 8)) g->hold = 15;
+  else if (g->hold > 0 && !body_over(w, hero, x0, y0, x1, y1, 18)) g->hold--;
+  g->a += clampf((g->hold ? 0.4f : 1.0f) - g->a, -0.2f, 0.12f);
 }
 
 static void draw_vitals(const World *w)
 {
   const Player *p = &w->player;
   int hp_max = maxi(1, p->stats.hp_max);
-  const float x = BAR_X;
-  char buf[32];
+  const float a = vitals_g.a, x = BAR_X;
+  const float fill_a = fmaxf(a, 0.6f);      // health stays readable when it matters
 
-  // One iron frame holds all of it, solid at all times: it has to be readable
-  // exactly when the hero is in trouble.
-  plate(SAFE_X, SAFE_Y, VIT_R, VIT_B, PLATE, RGBA32(74, 66, 62, 255));
+  // The frame, level well, marks and sockets are one baked sprite. The numbers
+  // stay solid when it gives way.
+  gfx_sprite(vitals_plate, SAFE_X, SAFE_Y, faded(RGBA32(255, 255, 255, 255), a));
+  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, SAFE_X + 14, SAFE_Y + 6, "LV");
+  gfx_text(FONT_SMALL, ST_GOLD, AL_CENTER, SAFE_X + 14, SAFE_Y + 18, "%d", p->level);
 
-  // The level, set apart in its own well.
-  gfx_rect(SAFE_X + 5, SAFE_Y + 4, SAFE_X + 22, VIT_B - 4, RGBA32(38, 30, 22, 255));
-  gfx_frame_rect(SAFE_X + 5, SAFE_Y + 4, SAFE_X + 22, VIT_B - 4, RGBA32(150, 122, 78, 255));
-  gfx_text(FONT_SMALL, ST_GREY, AL_CENTER, SAFE_X + 14, SAFE_Y + 4, "LV");
-  gfx_text(FONT_SMALL, ST_GOLD, AL_CENTER, SAFE_X + 14, SAFE_Y + 14, "%d", p->level);
+  bar_fill(x, SAFE_Y + 5, BAR_W, 11, (float)p->hp / hp_max, hp_lag / hp_max, RGBA32(190, 34, 30, 255), fill_a);
+  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, x + BAR_W * 0.5f, SAFE_Y + 5, "%d/%d", maxi(0, p->hp), hp_max);
 
-  bar(x, SAFE_Y + 4, BAR_W, 11, (float)p->hp / hp_max, hp_lag / hp_max, RGBA32(190, 34, 30, 255), 1.0f);
-  snprintf(buf, sizeof(buf), "%d/%d", maxi(0, p->hp), hp_max);
-  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, x + BAR_W * 0.5f, SAFE_Y + 4, "%s", buf);
-
-  const float ey = SAFE_Y + 18, ew = EMBER_W;
-  bar(x, ey, ew, 4, (float)p->ember / EMBER_MAX, 0, RGBA32(235, 120, 30, 255), 1.0f);
+  const float ey = SAFE_Y + 20, ew = EMBER_W;
+  bar_fill(x, ey, ew, 5, (float)p->ember / EMBER_MAX, 0, RGBA32(235, 120, 30, 255), fill_a);
   // Notches at the two ability costs.
-  gfx_rect(x + ew * LANCE_COST / EMBER_MAX, ey, x + ew * LANCE_COST / EMBER_MAX + 1, ey + 4, RGBA32(20, 12, 8, 255));
-  gfx_rect(x + ew * SWEEP_COST / EMBER_MAX, ey, x + ew * SWEEP_COST / EMBER_MAX + 1, ey + 4, RGBA32(20, 12, 8, 255));
-  if (p->level < PLAYER_LEVEL_CAP)
-    bar(x, SAFE_Y + 24, ew, 2, (float)p->xp / (float)maxi(1, (int)xp_needed(p->level)), 0, RGBA32(200, 170, 80, 255), 1.0f);
+  const color_t notch = faded(RGBA32(20, 12, 8, 255), a);
+  gfx_rect(x + ew * LANCE_COST / EMBER_MAX, ey, x + ew * LANCE_COST / EMBER_MAX + 1, ey + 5, notch);
+  gfx_rect(x + ew * SWEEP_COST / EMBER_MAX, ey, x + ew * SWEEP_COST / EMBER_MAX + 1, ey + 5, notch);
+  gfx_text(FONT_SMALL, ST_EMBER, AL_RIGHT, SAFE_X + 105, SAFE_Y + 18, "%d", p->ember);
 
-  gfx_sprite(flame_icon, x + ew + 2, SAFE_Y + 15, RGBA32(255, 150, 50, 255));
-  gfx_text(FONT_SMALL, ST_EMBER, AL_RIGHT, x + BAR_W + 1, SAFE_Y + 16, "%d", p->ember);
+  float xp = p->level < PLAYER_LEVEL_CAP ? (float)p->xp / (float)maxi(1, (int)xp_needed(p->level)) : 1.0f;
+  bar_fill(x, SAFE_Y + 28, BAR_W, 3, xp, 0, RGBA32(140, 128, 230, 255), fill_a);
 }
 
 static void draw_slots(const World *w)
@@ -375,24 +417,30 @@ static void draw_slots(const World *w)
     {215, 220, 235, 255}, {255, 140, 50, 255}, {255, 205, 95, 255}, {235, 70, 65, 255}};
   const int cd[HUD_SLOTS] = {p->dodge_cd, p->sweep_cd, p->lance_cd, p->potion_cd};
   const bool afford[HUD_SLOTS] = {true, p->ember >= SWEEP_COST, p->ember >= LANCE_COST, p->potions > 0};
-  const float size = SLOT_SIZE, y = SLOT_Y, a = slots_a;
+  const float size = SLOT_SIZE, y = SLOT_Y, a = slots_g.a;
 
   for (int i = 0; i < HUD_SLOTS; i++) {
     float x = SLOT_X + SLOT_PITCH * i;
     bool ready = afford[i] && cd[i] == 0;
     color_t frame = denied[i] > 0 ? RGBA32(240, 60, 50, 255) : ready ? tint[i] : RGBA32(74, 74, 84, 255);
     // A slot that cannot be used keeps a grey glyph on slate, never black.
-    gfx_rect(x, y, x + size, y + size, faded(ready ? PANEL : RGBA32(28, 28, 36, 255), a));
+    color_t back = ready ? RGBA32(16, 13, 22, 255) : RGBA32(28, 28, 36, 255);
+    if (a > 0.99f) {                      // solid: the frame is one rectangle under the back
+      gfx_rect(x, y, x + size, y + size, frame);
+      gfx_rect(x + 1, y + 1, x + size - 1, y + size - 1, back);
+    } else {
+      gfx_rect(x + 1, y + 1, x + size - 1, y + size - 1, faded(back, a));
+      gfx_frame_rect(x, y, x + size, y + size, faded(frame, a));
+    }
     if (cd[i] > 0 && cd_max[i] > 0)       // what is left of the cooldown, behind the glyph
-      gfx_rect(x + 1, y + 1, x + size - 1, y + 1 + (size - 2) * cd[i] / cd_max[i], faded(RGBA32(56, 54, 68, 255), a));
-    gfx_sprite(icons[i], x + 1, y + 1, faded(ready ? tint[i] : RGBA32(106, 106, 114, 255), a));
-    gfx_frame_rect(x, y, x + size, y + size, faded(frame, a));
-    // The button's letter sits astride the top edge of its box.
-    text_a(ready ? ST_WHITE : ST_GREY, a, AL_CENTER, x + size * 0.5f, y - 7, button[i]);
+      gfx_rect(x + 1, y + 1, x + size - 1, y + 1 + (size - 2) * cd[i] / cd_max[i], faded(RGBA32(66, 62, 82, 255), a));
+    gfx_sprite(ready ? icons[i] : icons_off[i], x + 1, y + 1, faded(RGBA32(255, 255, 255, 255), a));
+    // The button's letter, in the top-left corner the glyphs leave clear.
+    text_a(ready ? ST_WHITE : ST_GREY, fmaxf(a, 0.7f), AL_LEFT, x + 1, y - 1, button[i]);
     if (i == SLOT_FLASK) {
       char buf[8];
       snprintf(buf, sizeof(buf), "%d", p->potions);
-      text_a(p->potions > 0 ? ST_WHITE : ST_RED, a, AL_RIGHT, x + size, y + size - 10, buf);
+      text_a(p->potions > 0 ? ST_WHITE : ST_RED, fmaxf(a, 0.7f), AL_LEFT, x + 2, y + size - 9, buf);
     }
   }
 }
@@ -403,31 +451,52 @@ static void draw_boss(const World *w)
   const Enemy *b = &w->enemies[w->boss_slot];
   if (!enemy_alive(b)) return;
   float hp_max = (float)maxi(1, b->hp_max);
-  // Phase two stays in the Prior's bone and teal: the name pales, the bar and
-  // its frame brighten and beat, and a sigil appears on either side.
-  float beat = b->phase ? 0.5f + 0.5f * fm_sinf(pulse * 0.3f) : 0.0f;
-  color_t fill = b->phase ? RGBA32(120 + (int)(50 * beat), 215 + (int)(25 * beat), 195 + (int)(25 * beat), 255)
-                          : RGBA32(40, 170, 150, 255);
-  color_t accent = b->phase ? RGBA32(110, 200 + (int)(55 * beat), 185 + (int)(50 * beat), 255)
-                            : RGBA32(36, 92, 86, 255);
   // His title card has the top of the screen to itself first.
   if (banner_count > 0 && banners[0].card) return;
-  // A short line and a thin bar along the bottom left, clear of the fight.
-  const float cx = (BOSS_X0 + BOSS_X1) * 0.5f, w2 = BOSS_X1 - BOSS_X0;
-  gfx_rect(BOSS_X0 - 2, BOSS_Y - 13, BOSS_X1 + 2, BOSS_Y + 7, RGBA32(8, 8, 12, 190));
-  gfx_frame_rect(BOSS_X0 - 2, BOSS_Y - 13, BOSS_X1 + 2, BOSS_Y + 7, accent);
-  gfx_text(FONT_SMALL, b->phase ? ST_WHITE : ST_TEAL, AL_CENTER, cx, BOSS_Y - 13, "%s", ENEMY_DEF[EN_BOSS].name);
-  bar(BOSS_X0, BOSS_Y, w2, 5, b->hp / hp_max, boss_lag / hp_max, fill, 1.0f);
-  gfx_rect(cx, BOSS_Y, cx + 1, BOSS_Y + 5, RGBA32(10, 8, 12, 255));    // the half-way mark where the Prior turns
+
+  // The same frame as the hero's plate, bottom left. In phase two the fill pales
+  // and beats, a teal line rings the frame and a sigil stands by the name.
+  const float a = boss_g.a, y = BOSS_Y, x = BOSS_X0 + 5, wide = BOSS_X1 - BOSS_X0 - 10;
+  const float cx = (BOSS_X0 + BOSS_X1) * 0.5f;
+  int lift = b->phase ? 30 + (int)(25 * fm_sinf(pulse * 0.3f)) : 0;
+  gfx_sprite(boss_plate, BOSS_X0, y, faded(RGBA32(255, 255, 255, 255), a));
+  const float fill_a = fmaxf(a, 0.65f);     // what is left of him stays readable
+  float fill = clampf(b->hp / hp_max, 0.0f, 1.0f), lag = clampf(boss_lag / hp_max, 0.0f, 1.0f);
+  if (lag > fill) gfx_rect(x + wide * fill, y + 3, x + wide * lag, y + 13, faded(RGBA32(235, 225, 200, 255), a));
+  if (fill > 0.0f) {                                   // #60e8d0 running down to #187868
+    static const uint8_t shade[4][3] = {{0x60, 0xE8, 0xD0}, {0x3C, 0xB8, 0xA4}, {0x28, 0x94, 0x84}, {0x18, 0x78, 0x68}};
+    static const uint8_t edge[5] = {3, 5, 8, 11, 13};
+    for (int i = 0; i < 4; i++)
+      gfx_rect(x, y + edge[i], x + wide * fill, y + edge[i + 1],
+               faded(RGBA32(shade[i][0] + lift, mini(255, shade[i][1] + lift), mini(255, shade[i][2] + lift), 255), fill_a));
+  }
+  // The half-way notch where the Prior turns: pegs above and below the name.
+  const color_t peg = faded(RGBA32(0xE0, 0xD8, 0xB0, 255), a);
+  gfx_rect(cx - 1, y - 1, cx + 1, y + 3, peg);
+  gfx_rect(cx - 1, y + 13, cx + 1, y + 16, peg);
   if (b->phase) {
+    const color_t accent = faded(RGBA32(110, mini(255, 190 + lift), mini(255, 175 + lift), 255), a);
+    gfx_frame_rect(BOSS_X0 - 1, y - 1, BOSS_X1 + 1, y + 17, accent);
     float half = hud_text_width(FONT_SMALL, ENEMY_DEF[EN_BOSS].name) * 0.5f + 9;
     for (int side = -1; side <= 1; side += 2) {
-      float x = cx + side * half, y = BOSS_Y - 7;
-      gfx_rect(x - 1, y - 4, x + 1, y + 4, accent);
-      gfx_rect(x - 2, y - 2, x + 2, y + 2, accent);
-      gfx_rect(x - 4, y - 1, x + 4, y + 1, accent);
+      float sx = cx + side * half, sy = y + 8;
+      gfx_rect(sx - 1, sy - 4, sx + 1, sy + 4, accent);
+      gfx_rect(sx - 2, sy - 2, sx + 2, sy + 2, accent);
+      gfx_rect(sx - 4, sy - 1, sx + 4, sy + 1, accent);
     }
   }
+  gfx_text(FONT_SMALL, ST_WHITE, AL_CENTER, cx, y + 3, "%s", ENEMY_DEF[EN_BOSS].name);
+}
+
+bool hud_enemy_bar_pos(const Enemy *e, float *sx, float *sy)
+{
+  V3 head = v3(e->pos.x, body_top(e), e->pos.z);
+  float tx, ty;
+  if (!gfx_project(v3(head.x, head.y * 0.5f, head.z), &tx, &ty)) return false;
+  if (tx < 0 || tx >= SCREEN_W || ty < 0 || ty >= SCREEN_H) return false;     // no body, no bar
+  if (!gfx_project(head, sx, sy)) return false;
+  *sy -= 9;                                   // clear of the crown, which leans up-screen
+  return true;
 }
 
 static void draw_enemy_bars(const World *w)
@@ -437,11 +506,10 @@ static void draw_enemy_bars(const World *w)
     if (!enemy_targetable(e) || e->type == EN_BOSS || e->hp >= e->hp_max) continue;
     if (!levelmesh_visible(e->pos, 1.0f)) continue;
     float sx, sy;
-    if (!gfx_project(scene_enemy_head(e), &sx, &sy)) continue;
+    if (!hud_enemy_bar_pos(e, &sx, &sy)) continue;
     float half = (e->type == EN_BRUTE ? 13 : 9) + (e->elite ? 3 : 0);
-    sy -= 10;                                   // clear of the crown, which leans up-screen
     if (sx < SAFE_X + half || sx > SAFE_R - half || sy < SAFE_Y || sy > SAFE_B - 50) continue;
-    if (sx - half < VIT_R + 2 && sy < VIT_B + 2) continue;      // behind the hero's plate
+    if (vitals_g.a > 0.9f && sx - half < VIT_R + 2 && sy < VIT_B + 2) continue;   // behind the hero's plate
     float fill = clampf((float)e->hp / (float)maxi(1, e->hp_max), 0.0f, 1.0f);
     gfx_rect(sx - half - 1, sy - 1, sx + half + 1, sy + 3, e->elite ? RGBA32(232, 192, 88, 255) : RGBA32(8, 6, 10, 220));
     gfx_rect(sx - half, sy, sx + half, sy + 2, RGBA32(40, 14, 14, 255));
@@ -535,6 +603,12 @@ static void prompt(int style, const char *text)
   gfx_text(FONT_SMALL, style, AL_CENTER, 160, PROMPT_Y + 1, "%s", text);
 }
 
+float hud_notice_y(void)
+{
+  bool taken = banner_count > 0 && banner_top && boss_down_age >= QUIET_TICKS;
+  return taken ? banner_y1 + 2 : SAFE_Y + 13;
+}
+
 static void draw_prompts(const World *w)
 {
   const Player *p = &w->player;
@@ -555,7 +629,7 @@ static void draw_prompts(const World *w)
 
   // Pickups stack down the right edge, under the depth and saving notes. Each
   // stays at full strength, then lifts and is gone.
-  float top = banner_count > 0 && banner_top ? banner_y1 + 4 : SAFE_Y + 28;
+  float top = hud_notice_y() + 15;
   for (int i = 0, row = 0; i < LOG_LINES; i++) {
     const LogLine *l = &logs[i];
     if (l->age >= LOG_TICKS) continue;
@@ -582,13 +656,15 @@ static void draw_danger(const World *w)
 
 void hud_draw(const World *w)
 {
+  give_way(&vitals_g, w, false, SAFE_X, SAFE_Y, VIT_R, VIT_B);
+  give_way(&slots_g, w, true, SLOT_X, SLOT_Y, SAFE_R, SAFE_B);
+  give_way(&boss_g, w, true, BOSS_X0, BOSS_Y, BOSS_X1, SAFE_B);
   draw_danger(w);
   draw_enemy_bars(w);
   draw_drop_labels(w);
   draw_boss(w);
   draw_banner(w);
   draw_prompts(w);
-  ease_group(&slots_a, fighters_in(w, SLOT_X, SLOT_Y - 7, SAFE_R, SAFE_B) > 0);
   draw_vitals(w);
   draw_slots(w);
   if (w->boss_slot < 0 && !(banner_count > 0 && banner_top))
