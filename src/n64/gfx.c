@@ -35,6 +35,8 @@ static int draw_n[PASS_COUNT];
 static Light lights[MAX_LIGHTS];
 static int light_n;
 static int stat_draws, stat_tris, cur_tris;
+static int kind_tris[TRI_KINDS], stat_kind_tris[TRI_KINDS];
+static TriKind cur_kind;
 static int text_n, rect_n;               // 2D calls collected this frame
 static int stat_texts, stat_rects;
 // The 2D overlay of each frame is recorded into a block, one per matrix pool.
@@ -181,6 +183,8 @@ void gfx_begin(void)
   mat_used = 0;
   light_n = 0;
   cur_tris = 0;
+  memset(kind_tris, 0, sizeof kind_tris);
+  cur_kind = TRI_SCENERY;
   text_n = rect_n = 0;
   for (int p = 0; p < PASS_COUNT; p++) draw_n[p] = 0;
 }
@@ -198,7 +202,7 @@ void gfx_draw(DrawPass pass, int mesh, const Xf *xf, color_t tint)
   T3DMat4FP *fp = &mat_pool[frame_idx][mat_used++];
   t3d_mat4_to_fixed(fp, &m);
   draws[pass][draw_n[pass]++] = (DrawCmd){(uint8_t)mesh, fp, tint};
-  cur_tris += MESH_DEFS[mesh].tri_count;
+  gfx_add_tris(MESH_DEFS[mesh].tri_count);
 }
 
 void gfx_light(V3 pos, color_t color, float radius)
@@ -436,7 +440,10 @@ void gfx_render_world(void (*draw_level)(void))
   t3d_state_set_drawflags(T3D_FLAG_SHADED | T3D_FLAG_DEPTH | T3D_FLAG_TEXTURED | T3D_FLAG_CULL_BACK);
   t3d_matrix_push_pos(1);
   t3d_matrix_set(identity_mat, true);
-  if (draw_level) draw_level();
+  if (draw_level) {
+    cur_kind = TRI_LEVEL;
+    draw_level();
+  }
 
   // 2. Floor decals: blended, depth-tested but not written.
   set_fog(false);
@@ -497,6 +504,7 @@ void gfx_render_world(void (*draw_level)(void))
 
   stat_draws = draw_n[PASS_DECAL] + draw_n[PASS_LIT] + draw_n[PASS_GLOW] + draw_n[PASS_ALPHA];
   stat_tris = cur_tris;
+  memcpy(stat_kind_tris, kind_tris, sizeof stat_kind_tris);
   overlay_begin();
 }
 
@@ -509,6 +517,7 @@ void gfx_render_blank(color_t color)
   rdpq_clear(color);
   stat_draws = 0;
   stat_tris = 0;
+  memset(stat_kind_tris, 0, sizeof stat_kind_tris);
   overlay_begin();
 }
 
@@ -579,11 +588,21 @@ uint64_t gfx_fb_wait_ticks(void) { return fb_wait_ticks; }
 int gfx_text_count(void) { return stat_texts; }
 int gfx_rect_count(void) { return stat_rects; }
 int gfx_tri_count(void) { return stat_tris; }
-void gfx_add_tris(int n) { cur_tris += n; }
+void gfx_add_tris(int n) { cur_tris += n; kind_tris[cur_kind] += n; }
+void gfx_tri_kind(TriKind k) { cur_kind = k; }
+int gfx_tri_count_of(TriKind k) { return stat_kind_tris[k]; }
 
 bool gfx_box_visible(const int16_t lo[3], const int16_t hi[3])
 {
   T3DVec3 min = {{lo[0], lo[1], lo[2]}}, max = {{hi[0], hi[1], hi[2]}};
+  return t3d_frustum_vs_aabb(&viewport.viewFrustum, &min, &max);
+}
+
+bool gfx_sphere_visible(V3 centre, float radius)
+{
+  float r = radius * WORLD_SCALE;
+  T3DVec3 min = {{centre.x * WORLD_SCALE - r, centre.y * WORLD_SCALE - r, centre.z * WORLD_SCALE - r}};
+  T3DVec3 max = {{centre.x * WORLD_SCALE + r, centre.y * WORLD_SCALE + r, centre.z * WORLD_SCALE + r}};
   return t3d_frustum_vs_aabb(&viewport.viewFrustum, &min, &max);
 }
 

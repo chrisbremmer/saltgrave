@@ -32,6 +32,10 @@ typedef struct {
 } Profile;
 
 void profile_new(Profile *p);
+// A character who has cleared the runs above `depth`: the level and rare gear
+// the balance simulator assumes there. Depth 0 is profile_new. For the
+// simulator and the measuring builds; the game itself never calls it.
+void profile_for_depth(Profile *p, int depth, uint32_t seed);
 bool profile_valid(const Profile *p);
 
 #define SAVE_SLOT_SIZE 216

@@ -3,6 +3,63 @@
 Findings from the three reviewer agents, newest review first. Each finding is
 marked with what was done about it.
 
+## Review 8 (2027-01-02, the triangle overrun at depth: a draw-site audit, a verifier and the hardware reviewer)
+
+Not an art review. A self-played run at depth 2 had passed the 6,500-triangle
+peak budget (7,093, 95 frames). Three read-only agents looked at why: one
+audited every draw site without being told a theory, one tried to refute the
+findings and the change made, and the hardware reviewer read what the overrun
+means on a console. Numbers are from ares; nothing ran on hardware. The
+measurements are in `docs/STATUS.md`.
+
+### Draw-site audit
+
+| Finding | Status |
+| --- | --- |
+| Enemy bodies dominate a heavy frame; the level is at most about 1,000 triangles. The largest wave is 7 bodies at depth 0, 10 at depth 2, 11 from depth 3 (6 husks, 4 spitters, a brute: 5,104 triangles with shadows). Waves cannot overlap, and corpses are gone before the next wave | Confirmed by measurement and by the verifier |
+| Props are submitted up to 2.5 m outside the view with no frustum test (estimated up to 700 triangles a frame, most in the Ossuary and the Chancel) | Fixed: every mesh carries a radius, and props are tested against the view |
+| Torch brackets, flames and halos the same (up to about 410) | Fixed the same way |
+| A living spitter submits its hidden split shell (16 each); the Prior's staff is submitted twice once it leaves his hand (70) | Fixed: a rig part scaled below 0.05 is not submitted |
+| The exit's closing ring is submitted fully clear (48) | Fixed |
+| Whole 2x2-tile level chunks are submitted when their box touches the view (150 to 260 a frame outside it) | Not changed: smaller chunks cost more blocks and draw calls |
+| The exit, hazards and effect meshes have no view test | Not changed: they are near the hero when they matter |
+| Spawning and sinking enemies are submitted whole while partly under the floor; each spawning enemy gets two floor rings (96) | Not changed: not checked in pictures, and the rings may be meant |
+| The counter itself is right: no double submission, nothing drawn uncounted | Confirmed by the verifier |
+
+### Verifier
+
+| Claim or defect | Verdict and status |
+| --- | --- |
+| The overrun is caused by enemy bodies, not a rendering fault | Partly: bodies are about 89% of the excess in over-budget frames, but the off-screen props and torches were part of it (the view test alone removed 29 to 36% of the over-budget frames). Wording in `docs/STATUS.md` follows this |
+| Waves stop growing at depth 3; 11 bodies, 5,104 triangles; the boss room reaches 10 bodies (4,564) if no thrall is killed | Holds |
+| The view test cannot hide anything that was visible (sphere sizes against every transform, the frustum current in every state) | Holds by reading; the Tiny3D source was read from its repository, not the pinned copy. Stills and motion strips are unchanged frame for frame |
+| Skipping rig parts below 0.05 changes nothing visible | Holds |
+| A build without `DEPTH` behaves as before | Holds |
+| `profile_for_depth()` reproduces the simulator's character | Holds for depths 0 to 30 (output identical). Above the cap the simulator used to play an impossible depth; it now plays and prints depth 30 |
+| `./build.sh DEPTH=3` without `AUTOPLAY` or `BENCH` built a playable ROM that skipped its title | Fixed: the Makefile refuses it |
+| The per-category counts add up to the total | Holds. Hazards and wakes count as scenery; warnings of off-screen enemies count as enemies |
+
+### Hardware reviewer
+
+Verdict: 30 frames per second in the depth-3 fights on a console is
+**uncertain**. Scaling the one published Tiny3D timing (2,326 triangles, about
+10.5 ms of RSP time without strips) puts 7,500 triangles at roughly 22 to 34
+ms for the 3D alone, a guess with a wide range. The RSP is the likely limit,
+then RDP fill, then the CPU.
+
+| # | Finding or option | Status |
+| --- | --- | --- |
+| T1 | Every triangle is its own `t3d_tri_draw`; strips would save an estimated 2 to 5 ms of RSP time at the peak with the same picture | Open. Ranked first, after a measurement shows the RSP is the limit |
+| T2 | Lighter husk and spitter rigs chosen when a large wave spawns (about 1,200 to 1,650 triangles at the peak, no change to play) | Open: the user's decision |
+| T3 | Fewer bodies alive at once at depth, with toughness, elites or staggered arrivals instead (about 450 a body) | Open: the user's decision; a rules change |
+| T4 | An A/B switch that drops the second point light on characters, to learn the cost of a light | Open |
+| T5 | Raising the budget before a measurement | Not done. 6,500 stays; the overrun is a known issue |
+| T6 | Lighter bone pile and statue (100 to 250 at the peak; the bone pile is 378 vertices) | Open |
+| T7 | Trimming the hero's 920 triangles | Last resort |
+| T8 | Budget vertices loaded as well as triangles, judged over a fight and not a whole run, with an allowance per body | Open |
+| T9 | The benchmark did not show its depth, and `docs/MISTER.md` measured only depth 0 | Fixed: the pages and summary carry the depth, and run 6 is `BENCH=1 DEPTH=3` |
+| T10 | The benchmark cannot tie late frames to heavy frames; a stress switch drawing every enemy twice would give the cost per body | Open |
+
 ## Review 7 (2027-01-01, frame sets `pass18` and `motion6`: two art critics and a code reviewer)
 
 All three judged the merge of art pass 6 (seven writers: hero, lesser enemies,

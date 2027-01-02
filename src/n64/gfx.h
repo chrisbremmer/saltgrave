@@ -84,6 +84,14 @@ int gfx_draw_count(void);
 uint64_t gfx_fb_wait_ticks(void);   // time the last frame waited for a free framebuffer     // meshes submitted last frame
 int gfx_tri_count(void);      // triangles submitted last frame (before culling)
 void gfx_add_tris(int n);
+// Whose triangles they are, for the self-played run's log. Whatever is queued
+// after gfx_tri_kind(k) counts as k; the level is tagged by the renderer.
+typedef enum { TRI_LEVEL, TRI_SCENERY, TRI_FOES, TRI_MISSILES, TRI_HERO, TRI_FX, TRI_KINDS } TriKind;
+void gfx_tri_kind(TriKind k);
+int gfx_tri_count_of(TriKind k);   // last frame's share of gfx_tri_count()
+// Can anything within `radius` metres of a point be in the camera's view?
+// Valid once gfx_camera has been called for the frame.
+bool gfx_sphere_visible(V3 centre, float radius);
 // Is a box (vertex units, as the level is built) inside the camera's view?
 // Valid while a world is being rendered.
 bool gfx_box_visible(const int16_t lo[3], const int16_t hi[3]);

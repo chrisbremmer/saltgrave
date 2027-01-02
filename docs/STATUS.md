@@ -38,12 +38,13 @@ assume the right hand grip; this is the first thing to confirm in play.
 
 | Check | Result |
 | --- | --- |
-| Host tests (`make -f tests/Makefile`) | 37,753 checks, 0 failed, with address and undefined-behaviour sanitizers |
+| Host tests (`make -f tests/Makefile`) | 38,042 checks, 0 failed, with address and undefined-behaviour sanitizers |
 | Builds (`./build.sh`, `AUTOPLAY=1`, `SHOTS=1`, `SHOTS=2`, `BENCH=1`) | Zero warnings with `-Werror` |
 | RDP validator over the fixed tour (`scripts/shots.sh --validate`) | No message about what was drawn, in three runs of the final code of art pass 6. An earlier run gave two ("tile 0 is CI, but TLUT mode was not activated" on two glyphs): that was the validator reading one stretch of the 2D overlay twice, not a drawing fault (see below). Such messages are now counted apart |
 | Benchmark ROM in ares, 4 MB | Plays the fixed run to its summary page; same outcome as the capture run |
 | Self-playing ROM in ares, 8 MB | Clears all five rooms and the boss, repeatedly |
 | Self-playing ROM in ares, 4 MB (`--4mb`) | Boots, loads the save, full run to victory at depth 2 (level 14 to 16, 135 kills) |
+| Self-playing ROM started deep (`./build.sh AUTOPLAY=1 DEPTH=2` and `DEPTH=3`), 4 MB | Fixed seeds and the character the balance simulator assumes: victory at depth 2 (134 kills) and depth 3 (150 kills), the same tick for tick on a second play |
 | Save and load | Victory, emulator restart, `LOAD ok` with the right level and next depth |
 | Screenshot tour (`scripts/shots.sh`) | Same run every time; all screens reached |
 
@@ -72,18 +73,38 @@ unknown until someone plays it.
 | Frame rate | 30.0 fps in 56 of 57 five-second samples of a 4 MB run at depth 2; one sample read 28.9. An emulator number: ares charges little for fill, so this says nothing about a console |
 | Where the frame goes (4 MB run, averages in play) | Rules about 1 ms; building the scene 3 ms; HUD 4 ms; render call 3 ms; sound 1 ms; waiting on the graphics processor and display 21 ms |
 | 2D calls per frame | About 12 texts and 21 to 24 rectangles in play (83 before the vitals plate became one sprite) |
-| Triangles per frame | Over the fixed capture run (7,647 frames of play, logged as `TRIS` at the end of every self-played run): mean 3,476, 95% of frames below 5,250, highest 5,880, none over the 6,500 budget. **A 4 MB self-played run at depth 2 went over it**: mean 3,771, 95% below 6,000, highest 7,093, 95 of 8,346 frames over 6,500 |
+| Triangles per frame | Submitted, before the RSP culls. Fixed capture run at depth 0 (7,647 frames of play): mean 3,355, 95% of frames below 5,000, highest 5,624, none over the 6,500 budget. **Deeper runs go over it.** Fixed-seed runs: depth 2 mean 3,880, highest 7,128, 72 of 5,626 frames over; depth 3 mean 4,014, highest 7,497, 140 of 6,404 frames over (2.2%). Every self-played run logs the distribution as `TRIS` and whose triangles they were as `TRISBY` |
 | Level mesh | 6,888 triangles, built in about 0.7 to 0.85 s with other captures running on the same Mac (0.55 to 0.65 s before) |
 | Enemies alive at once | Up to 7 |
 | Worst single frame | About 0.6 s when a new run builds its level |
 | Benchmark ROM (no frame cap) | CPU work 9 to 12 ms a frame by place, worst 22 ms. ares reports no RDP load, so this says nothing about the graphics processor |
 
-The art bible's budget is 4,500 triangles typical and 6,500 peak. The fixed
-run at depth 0 stays inside the peak but its mean is now 3,476. The first
-deeper run to be counted, depth 2 with 135 kills, passed the peak in about 1%
-of its frames. No depth-2 count exists from before art pass 6, so how much of
-that is the pass (it added about 180 to the fixed run's peak) and how much is
-the depth is not known.
+The art bible's budget is 4,500 triangles typical and 6,500 peak. Depth 0
+stays inside it; depth 2 and deeper do not, and the cause is the number of
+enemy bodies. The rules add one husk to every wave per depth up to three, and
+a spitter from depth 2, so the largest wave is 7 bodies at depth 0, 10 at
+depth 2 and 11 from depth 3 on; it grows no further (the depth cap is 30). A
+husk is 396 triangles, a spitter 480, a brute 632, each with a 16-triangle
+shadow: the largest wave is 3,372 triangles at depth 0 and 5,104 from depth 3.
+
+In the 140 over-budget frames of the depth-3 run the average frame was 6,817
+triangles: enemies 4,027 (8.5 bodies in view, with their shadows, warnings and
+flames), the hero 936, scenery 887, the level 769, effects 176, projectiles 22.
+The heaviest frame (7,497) had 9 bodies in the Ossuary Hall, whose bone piles
+and statues put scenery at 1,045. A host model over 100 simulated runs per
+depth agrees: bodies in view stay under 3,500 triangles at depth 0 and pass it
+in 1.4% of ticks at depth 2 and 3.3% at depth 3.
+
+Part of the overrun was waste, now removed: props and torches were drawn up to
+2.5 m outside the view, and parts scaled to nothing inside a body were still
+submitted. A true view test took the depth-3 peak from 7,725 to 7,497 and its
+over-budget frames from 197 to 140, and the fixed run's mean from 3,476 to
+3,355, with every captured frame unchanged. What remains is a choice, not a
+fault, and it has not been made: lighter crowd rigs, fewer bodies at depth, or
+a higher budget once a console has measured the fight (`./build.sh BENCH=1
+DEPTH=3`). Review 8 in `docs/REVIEWS.md` ranks the options. The hardware
+reviewer's rough scaling puts 7,500 unstripped triangles at or near a whole
+frame of RSP time; nothing has been measured on a device.
 
 The 2D overlay is now recorded and handed to the graphics processor in one
 piece, so the CPU no longer waits while drawing the HUD. In the emulator the
@@ -148,6 +169,7 @@ happens on hardware is unknown, and it concerns the validator only.
 - The pool is a straight-edged rectangle (slabs added to break it were removed: figures waded through them), and the edge of the world still shows as flat dark wedges in places.
 - Walls on the camera side can still hide the hero in places; there is no cut-away.
 - The camera now moves toward the Prior by up to about 2 m and zooms a little during his attacks. Whether that helps or disorients needs a person playing.
+- Fights at depth 2 and deeper pass the 6,500-triangle peak budget in 1 to 2% of frames (highest 7,497 at depth 3), because waves grow to 11 bodies. Undecided: lighter crowd rigs, fewer bodies, or a measured higher budget. See Measurements and Review 8.
 - Per-chunk light counts for the level (hardware finding H4) and the full-screen blends of the inventory and end screens (H9) are not done.
 - No arrows for threats outside the view.
 - The level layout is fixed; only encounters and loot vary between runs.
@@ -158,6 +180,7 @@ happens on hardware is unknown, and it concerns the validator only.
 
 - Anything on a MiSTer or an original console: boot, picture, frame rate, saves. The benchmark ROMs have only run in ares. The benchmark's new late-frame rule and RSP figure, and the reading rules in `docs/MISTER.md`, have never met a device; the L page was never opened by hand.
 - The authored character sheets, the thin cape and stole detail and the red-orange warnings through the console's video filter.
+- The view test for props and torches was checked against the fixed tour and the motion strips only (every frame unchanged). No picture of a depth-2 or depth-3 fight has been captured or looked at.
 - Play with a physical controller, and readability on a television.
 - The recorded 2D overlay, the new typefaces through the video filter, and audio during the level build, on real hardware.
 - Input latency now that the CPU can run a frame ahead of the graphics processor.

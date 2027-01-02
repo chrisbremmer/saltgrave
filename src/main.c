@@ -76,14 +76,45 @@ static uint16_t tri_hist[48];
 static int tri_frames, tri_max, tri_over;
 static uint32_t tri_sum;
 
+// Whose they were: summed over every frame, over the frames past the peak
+// budget, and as they stood in the heaviest frame. The last two slots are the
+// enemy bodies in view and the enemies alive.
+enum { TB_ALL, TB_OVER, TB_PEAK, TB_SETS, TB_BODIES = TRI_KINDS, TB_ALIVE, TB_COLS };
+static uint32_t tri_by[TB_SETS][TB_COLS];
+static int tri_bodies_max, tri_peak_room;
+static uint32_t tri_peak_tick;
+
 static void tris_frame(int tris)
 {
   int b = tris / TRI_BUCKET;
   tri_hist[b < 47 ? b : 47]++;
   tri_frames++;
   tri_sum += tris;
-  if (tris > tri_max) tri_max = tris;
+  uint32_t now[TB_COLS];
+  for (int k = 0; k < TRI_KINDS; k++) now[k] = (uint32_t)gfx_tri_count_of((TriKind)k);
+  now[TB_BODIES] = (uint32_t)scene_foes_drawn();
+  now[TB_ALIVE] = (uint32_t)world_enemies_alive(&world);
+  tri_bodies_max = maxi(tri_bodies_max, (int)now[TB_BODIES]);
+  for (int c = 0; c < TB_COLS; c++) {
+    tri_by[TB_ALL][c] += now[c];
+    if (tris > 6500) tri_by[TB_OVER][c] += now[c];
+    if (tris > tri_max) tri_by[TB_PEAK][c] = now[c];
+  }
+  if (tris > tri_max) {
+    tri_peak_room = world.active_room;
+    tri_peak_tick = world.tick;
+    tri_max = tris;
+  }
   if (tris > 6500) tri_over++;
+}
+
+static void tris_by(const char *name, const uint32_t *v, int frames)
+{
+  int n = frames > 0 ? frames : 1;
+  debugf("TRISBY %s frames=%d level=%lu scenery=%lu foes=%lu missiles=%lu hero=%lu fx=%lu bodies=%.1f alive=%.1f\n", name, frames,
+         (unsigned long)(v[TRI_LEVEL] / n), (unsigned long)(v[TRI_SCENERY] / n), (unsigned long)(v[TRI_FOES] / n),
+         (unsigned long)(v[TRI_MISSILES] / n), (unsigned long)(v[TRI_HERO] / n), (unsigned long)(v[TRI_FX] / n),
+         (double)v[TB_BODIES] / n, (double)v[TB_ALIVE] / n);
 }
 
 static void tris_report(void)
@@ -95,8 +126,13 @@ static void tris_report(void)
   }
   debugf("TRIS frames=%d mean=%d p95_below=%d max=%d over_6500=%d\n", tri_frames,
          tri_frames ? (int)(tri_sum / tri_frames) : 0, p95, tri_max, tri_over);
+  tris_by("mean", tri_by[TB_ALL], tri_frames);
+  tris_by("over_6500", tri_by[TB_OVER], tri_over);
+  tris_by("peak", tri_by[TB_PEAK], 1);
+  debugf("TRISPEAK tick=%lu room=%d bodies_max=%d\n", (unsigned long)tri_peak_tick, tri_peak_room, tri_bodies_max);
   memset(tri_hist, 0, sizeof tri_hist);
-  tri_frames = tri_max = tri_over = 0;
+  memset(tri_by, 0, sizeof tri_by);
+  tri_frames = tri_max = tri_over = tri_bodies_max = 0;
   tri_sum = 0;
 }
 #endif
@@ -905,6 +941,8 @@ static void start_run(void)
   seed = SHOT_SEED + profile.depth;
 #elif BENCH
   seed = BENCH_SEED + profile.depth;
+#elif DEPTH
+  seed = BENCH_SEED + profile.depth + 977u * profile.deaths;   // a lost run is not played again move for move
 #endif
 #if BENCH
   bench_inv_done = false;
@@ -933,18 +971,29 @@ static void start_run(void)
   set_state(GS_PLAY);
 }
 
+// The character a new game starts with. A DEPTH=n measuring build starts with
+// the one the balance simulator assumes at that depth.
+static void profile_fresh(void)
+{
+#if DEPTH
+  profile_for_depth(&profile, DEPTH, 777);
+#else
+  profile_new(&profile);
+#endif
+}
+
 static void open_title(void)
 {
   Profile saved;
   bool have = savefile_load(&saved);
-#if SHOTS || BENCH
-  have = false;                    // always the same fresh character
+#if SHOTS || BENCH || DEPTH
+  have = false;                    // always the same character
 #endif
   if (have) {
     profile = saved;
     debugf("LOAD ok level=%d depth=%d\n", saved.level, saved.depth);
   } else {
-    profile_new(&profile);
+    profile_fresh();
     debugf("LOAD none\n");
   }
   // A quiet copy of the dungeon to drift through behind the menu.
@@ -961,7 +1010,7 @@ static void title_choice(TitleChoice choice)
   if (choice == TITLE_CONTINUE) {
     start_run();
   } else if (choice == TITLE_NEW) {
-    profile_new(&profile);
+    profile_fresh();
     save_profile();
     set_state(GS_INTRO);
   }
@@ -1154,7 +1203,7 @@ static void update(float dt)
       } else if (state_frames >= tour_stops() * TOUR_FRAMES + 40) {
         title_choice(TITLE_NEW);
       }
-#elif BENCH
+#elif BENCH || DEPTH
       if (state_frames >= AUTO_TITLE_FRAMES) title_choice(TITLE_NEW);
 #elif AUTOPLAY
       if (state_frames >= AUTO_TITLE_FRAMES) title_choice(savefile_load(&profile) ? TITLE_CONTINUE : TITLE_NEW);
@@ -1244,13 +1293,13 @@ static void draw_held(void)
   gfx_rect(SAFE_X - 2, 48, SAFE_R, 124, RGBA32(0, 0, 0, 255));   // opaque: no blending to measure
   const Meter *h = &held;
   if (!h->frames) {
-    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 50, "measuring %d s...  floor%d vi%d light%d hud%d",
-             PERF_LOG_SECONDS, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
+    gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 50, "measuring %d s...  floor%d vi%d light%d hud%d d%d",
+             PERF_LOG_SECONDS, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, world.depth);
     return;
   }
   float n = (float)h->frames;
-  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 50, "#%d %s  floor%d vi%d light%d hud%d", held_no,
-           held_inventory ? "inventory" : room_name(held_room), FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
+  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 50, "#%d %s  floor%d vi%d light%d hud%d d%d", held_no,
+           held_inventory ? "inventory" : room_name(held_room), FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, world.depth);
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 62, "work ms  mean %.1f  worst %.1f  over33 %d",
            (double)(h->work_sum / n), (double)h->work_max, h->over);
 #if BENCH
@@ -1281,8 +1330,8 @@ static void draw_held(void)
 static void draw_summary(void)
 {
   gfx_rect(SAFE_X - 2, 20, SAFE_R + 2, 220, RGBA32(0, 0, 0, 255));
-  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 22, "BENCH done  floor%d vi%d light%d hud%d",
-           FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD);
+  gfx_text(FONT_SMALL, ST_GOLD, AL_LEFT, SAFE_X, 22, "BENCH done  floor%d vi%d light%d hud%d depth%d",
+           FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, world.depth);
   const Meter *w = &worst;
   float n = w->frames ? (float)w->frames : 1.0f;
   gfx_text(FONT_SMALL, ST_WHITE, AL_LEFT, SAFE_X, 34, "slowest window: %s",
@@ -1450,9 +1499,9 @@ int main(void)
   heap_stats_t heap;
   sys_get_heap_stats(&heap);
   debugf("BOOT ram_kb=%d expansion_pak=%d heap_total_kb=%d heap_used_kb=%d eeprom=%s autoplay=%d "
-         "floor_fast=%d vi_dedither=%d level_lights=%d hud=%d bench=%d validate=%d\n",
+         "floor_fast=%d vi_dedither=%d level_lights=%d hud=%d bench=%d validate=%d depth=%d\n",
          get_memory_size() / 1024, is_memory_expanded() ? 1 : 0, heap.total / 1024, heap.used / 1024,
-         savefile_type_name(), AUTOPLAY, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, BENCH, VALIDATE);
+         savefile_type_name(), AUTOPLAY, FLOOR_FAST, VI_DEDITHER, LEVEL_LIGHTS, HUD, BENCH, VALIDATE, DEPTH);
 
 #if SHOTS
   memset(best, 0xFF, sizeof best);             // NO_STRIP

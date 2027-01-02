@@ -19,6 +19,20 @@ void profile_new(Profile *p)
   p->equip[SLOT_ARMOR - 1] = item_starter(SLOT_ARMOR);
 }
 
+void profile_for_depth(Profile *p, int depth, uint32_t seed)
+{
+  profile_new(p);
+  if (depth <= 0) return;
+  if (depth > DEPTH_CAP) depth = DEPTH_CAP;
+  p->depth = (uint8_t)depth;
+  p->level = (uint8_t)(1 + depth * 5 > PLAYER_LEVEL_CAP ? PLAYER_LEVEL_CAP : 1 + depth * 5);
+  Rng r;
+  rng_seed(&r, seed, 9);
+  p->equip[0] = item_roll(&r, 2 * depth + 1, SLOT_WEAPON, RARITY_RARE, 0);
+  p->equip[1] = item_roll(&r, 2 * depth + 1, SLOT_ARMOR, RARITY_RARE, 0);
+  p->equip[2] = item_roll(&r, 2 * depth + 1, SLOT_CHARM, RARITY_RARE, 0);
+}
+
 bool profile_valid(const Profile *p)
 {
   if (p->level < 1 || p->level > PLAYER_LEVEL_CAP) return false;

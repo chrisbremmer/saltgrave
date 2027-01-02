@@ -63,7 +63,7 @@ real game whenever frames take under 33 ms; that is expected. While it plays it
 draws only one short line at the top: the number of the last five-second window
 and its `load` (or `load n/a`).
 
-Build five ROMs (each about a minute):
+Build six ROMs (each about a minute):
 
 | Run | Command | ROM | Isolates |
 | --- | --- | --- | --- |
@@ -72,6 +72,13 @@ Build five ROMs (each about a minute):
 | 3 | `./build.sh BENCH=1 FLOOR_FAST=2` | `saltgrave-bench-floor2.z64` | RDP fill on floors (no anti-aliasing there) |
 | 4 | `./build.sh BENCH=1 VI_DEDITHER=0` | `saltgrave-bench-vi0.z64` | Video output memory bandwidth |
 | 5 | `./build.sh BENCH=1 HUD=0` | `saltgrave-bench-hud0.z64` | 2D overlay cost |
+| 6 | `./build.sh BENCH=1 DEPTH=3` | `saltgrave-bench-depth3.z64` | The heaviest fight: waves of up to 11 bodies, about 7,500 triangles at the peak |
+
+Runs 1 to 5 play depth 0, where the largest wave is 7 bodies. Waves stop
+growing at depth 3, so run 6 is the worst the game can ask for; its pages end
+in `d3` and its summary in `depth3`. It plays a different run from the other
+five, so compare it with run 1 by place, not frame for frame. In ares its peak
+is in the Ossuary Hall, about 36 seconds in.
 
 - [ ] First boot of run 1: the line at the top changes every 5 seconds. Check
       that `load` is a percentage that differs between a quiet room and a

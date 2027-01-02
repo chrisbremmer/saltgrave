@@ -9,6 +9,7 @@
 void scene_reset(const World *w);              // new run: rebuild level, reset animation state
 void scene_tick(const World *w);               // once per simulation tick
 void scene_draw(const World *w, float time);   // submit this frame's draws
+int scene_foes_drawn(void);                    // enemy bodies the last scene_draw put in view
 
 color_t scene_rarity_color(int rarity);
 // Where an enemy's health bar / a floating label should sit.

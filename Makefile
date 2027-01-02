@@ -16,6 +16,9 @@
 #   VI_DEDITHER=0   video filter resamples only (default 1: plus anti-alias and de-dither)
 #   LEVEL_LIGHTS=2  level lit by the hero's light and the brightest other (default 4)
 #   HUD=0           no play HUD; floating numbers stay (default 1)
+#   DEPTH=n         with AUTOPLAY=1 or BENCH=1: start at depth n with the character the balance
+#                   simulator assumes there, on fixed seeds (default 0: the save, or a fresh character).
+#                   Waves stop growing at depth 3, so DEPTH=3 is the heaviest fight there is
 AUTOPLAY ?= 0
 SHOTS ?= 0
 BENCH ?= 0
@@ -24,6 +27,7 @@ FLOOR_FAST ?= 1
 VI_DEDITHER ?= 1
 LEVEL_LIGHTS ?= 4
 HUD ?= 1
+DEPTH ?= 0
 
 ifeq ($(SHOTS),2)
 override AUTOPLAY := 1
@@ -62,6 +66,15 @@ endif
 ifneq ($(VALIDATE),0)
 AB := $(AB)-validate
 endif
+ifneq ($(DEPTH),0)
+ifneq ($(SHOTS),0)
+$(error DEPTH works with AUTOPLAY=1 or BENCH=1: the capture tour is one fixed run)
+endif
+ifneq ($(AUTOPLAY),1)
+$(error DEPTH works with AUTOPLAY=1 or BENCH=1: it replaces the saved character)
+endif
+AB := $(AB)-depth$(DEPTH)
+endif
 BUILD_DIR := $(BUILD_DIR)$(AB)
 ROM       := $(ROM)$(AB)
 
@@ -80,7 +93,7 @@ N64_ROM_REGIONFREE = 1
 N64_CFLAGS += -std=gnu2x -Isrc -I$(GEN) -DAUTOPLAY=$(AUTOPLAY) -DSHOTS=$(SHOTS) \
               -DFLOOR_FAST=$(FLOOR_FAST) -DVI_DEDITHER=$(VI_DEDITHER) \
               -DLEVEL_LIGHTS=$(LEVEL_LIGHTS) -DHUD=$(HUD) \
-              -DBENCH=$(BENCH) -DVALIDATE=$(VALIDATE)
+              -DBENCH=$(BENCH) -DVALIDATE=$(VALIDATE) -DDEPTH=$(DEPTH)
 
 src  = $(wildcard src/*.c) $(wildcard src/game/*.c) $(wildcard src/n64/*.c)
 objs = $(src:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/$(GEN)/meshes.o

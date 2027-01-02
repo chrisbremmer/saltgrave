@@ -417,7 +417,7 @@ def write_c(meshes, rigs, out_c, out_h):
          'typedef struct { const T3DVertPacked *verts; const uint8_t *tris;',
          '                 uint16_t vert_count, tri_count; } MeshBatch;',
          'typedef struct { const MeshBatch *batches; uint8_t batch_count, emissive, tex;',
-         '                 uint16_t tri_count; } MeshDef;',
+         '                 uint16_t tri_count, radius; } MeshDef;   // radius: furthest vertex from the origin, mesh units',
          'typedef struct { uint8_t mesh; int8_t parent; float pivot[3]; } RigPart;', '',
          'enum {']
     for t in TEXTURES:
@@ -438,8 +438,10 @@ def write_c(meshes, rigs, out_c, out_h):
         batches = batch_mesh(mesh)
         rows = []
         tri_total = vert_total = 0
+        reach = 0.0
         for bi, (verts, tris) in enumerate(batches):
             vs = list(verts)
+            reach = max([reach] + [math.sqrt(sum(k * k for k in v[0])) for v in vs])
             if len(vs) % 2:
                 vs.append(vs[-1])
             c.append('static const T3DVertPacked %s_v%d[] = {' % (name.lower(), bi))
@@ -459,8 +461,9 @@ def write_c(meshes, rigs, out_c, out_h):
         report.append((name, tri_total, vert_total))
         c.append('static const MeshBatch %s_b[] = {%s};' % (name.lower(), ', '.join(rows)))
         c.append('')
-        defs.append('  {%s_b, %d, %d, MTEX_%s, %d},' % (name.lower(), len(batches),
-                                                       1 if mesh.emissive else 0, mesh.tex.upper(), tri_total))
+        defs.append('  {%s_b, %d, %d, MTEX_%s, %d, %d},' % (name.lower(), len(batches),
+                                                           1 if mesh.emissive else 0, mesh.tex.upper(), tri_total,
+                                                           math.ceil(reach)))
     c.append('const MeshDef MESH_DEFS[MESH_COUNT] = {')
     c += defs
     c.append('};')

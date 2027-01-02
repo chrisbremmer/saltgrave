@@ -252,6 +252,28 @@ TEST(test_items)
   CHECK(strcmp(name, "Pyre-Tongue") == 0);
 }
 
+TEST(test_profile_for_depth)
+{
+  Profile fresh, p, q;
+  profile_new(&fresh);
+  profile_for_depth(&p, 0, 1);
+  CHECK(memcmp(&p, &fresh, sizeof p) == 0);
+  for (int depth = 1; depth <= DEPTH_CAP + 2; depth++) {
+    profile_for_depth(&p, depth, 777);
+    CHECK(profile_valid(&p));
+    CHECK(p.depth == (depth > DEPTH_CAP ? DEPTH_CAP : depth));
+    CHECK(p.level == (1 + p.depth * 5 > PLAYER_LEVEL_CAP ? PLAYER_LEVEL_CAP : 1 + p.depth * 5));
+    CHECK(p.potions == fresh.potions);
+    for (int s = 0; s < EQUIP_SLOTS; s++) CHECK(p.equip[s].slot == s + 1 && p.equip[s].rarity >= RARITY_RARE);
+    profile_for_depth(&q, depth, 777);
+    CHECK(memcmp(&p, &q, sizeof p) == 0);           // the same seed gives the same character
+    uint8_t slot[SAVE_SLOT_SIZE];
+    uint32_t seq = 0;
+    save_encode(&p, 1, slot);
+    CHECK(save_decode(slot, &q, &seq) && memcmp(&p, &q, sizeof p) == 0);   // and it survives a save
+  }
+}
+
 TEST(test_save)
 {
   Profile p, q;
@@ -764,6 +786,7 @@ int main(void)
   RUN(test_rng);
   RUN(test_level);
   RUN(test_items);
+  RUN(test_profile_for_depth);
   RUN(test_save);
   RUN(test_basic_attack);
   RUN(test_enemy_attacks_and_dodge);

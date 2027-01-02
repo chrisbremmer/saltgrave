@@ -13,6 +13,8 @@ int main(int argc, char **argv)
 {
   int runs = argc > 1 ? atoi(argv[1]) : 50;
   int depth = argc > 2 ? atoi(argv[2]) : 0;
+  if (depth > DEPTH_CAP) depth = DEPTH_CAP;       // the game goes no deeper, and neither does the character made below
+  if (depth < 0) depth = 0;
   int skill = argc > 3 ? atoi(argv[3]) : 90;
   int wins = 0, deaths = 0, timeouts = 0;
   double ticks = 0, taken = 0, level = 0, potions = 0, boss_ticks = 0;
@@ -21,16 +23,7 @@ int main(int argc, char **argv)
 
   for (int s = 0; s < runs; s++) {
     Profile p;
-    profile_new(&p);
-    p.depth = (uint8_t)depth;
-    // Deeper runs assume a character who has cleared the shallower ones.
-    p.level = (uint8_t)(1 + depth * 5 > PLAYER_LEVEL_CAP ? PLAYER_LEVEL_CAP : 1 + depth * 5);
-    Rng r; rng_seed(&r, 777 + s, 9);
-    if (depth > 0) {
-      p.equip[0] = item_roll(&r, 2 * depth + 1, SLOT_WEAPON, RARITY_RARE, 0);
-      p.equip[1] = item_roll(&r, 2 * depth + 1, SLOT_ARMOR, RARITY_RARE, 0);
-      p.equip[2] = item_roll(&r, 2 * depth + 1, SLOT_CHARM, RARITY_RARE, 0);
-    }
+    profile_for_depth(&p, depth, 777 + s);   // deeper runs assume a character who has cleared the shallower ones
     world_init(&w, &p, 9000 + s * 131);
     bot_init(&bot, 17 + s, skill);
     int potions_used = 0;

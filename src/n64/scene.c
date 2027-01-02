@@ -24,6 +24,7 @@ static float hero_yaw;                 // the drawn facing, which turns no faste
 static int hurt_age, hurt_was;         // ticks since the hero was struck, hit pause included
 static uint32_t foe_hit_tick[MAX_ENEMIES], slam_tick;   // world ticks of the last blow and floor burst
 static int foe_flash[MAX_ENEMIES];
+static int foes_drawn;                 // enemy bodies in view this frame
 static V2 foe_aside[MAX_ENEMIES];          // how far a corpse is drawn clear of the living hero
 static float time_s;
 
@@ -89,6 +90,7 @@ static void rig_draw(const RigPart *rig, int n, const Xf *root, const Pose *pose
     if (p->rz != 0.0f) local = xf_mul(local, xf_rot_z(p->rz));
     if (p->s != 1.0f) local = xf_mul(local, xf_scale(p->s, p->s, p->s));
     world[i] = xf_mul(rig[i].parent < 0 ? *root : world[rig[i].parent], local);
+    if (p->s < 0.05f) continue;      // a part shrunk away is hidden inside the body: its children still hang from it
     gfx_draw(MESH_DEFS[rig[i].mesh].emissive ? PASS_GLOW : PASS_LIT, rig[i].mesh, &world[i], tint);
   }
 }
@@ -1701,6 +1703,7 @@ static void draw_enemy(const World *w, const Enemy *e)
     if (levelmesh_visible(e->pos, 5.0f)) telegraph(w, e);          // about 11 m from the focus
     return;
   }
+  foes_drawn++;
   int slot = (int)(e - w->enemies);
   float wade = foe_wade[slot];
   float ground = on_water(w, e->pos) ? POOL_Y : 0.0f;
@@ -1809,6 +1812,12 @@ static void glow(V3 at, float radius, color_t c)
   gfx_draw(PASS_ALPHA, MESH_DISC_SOFT, &m, c);
 }
 
+// How far a mesh drawn at `scale` reaches from its own origin, in metres.
+static float mesh_reach(int mesh, float scale)
+{
+  return MESH_DEFS[mesh].radius * scale / 64.0f;
+}
+
 static void draw_torches(void)
 {
   int n = levelmesh_torch_count();
@@ -1816,6 +1825,12 @@ static void draw_torches(void)
     const Torch *t = levelmesh_torch(i);
     if (!t->has_sconce && !t->brazier) continue;
     if (!levelmesh_visible(v2(t->pos.x, t->pos.z), 2.5f)) continue;
+    // Then the view itself, around everything drawn here at its largest: the
+    // halo (its centre up to 0.35 above, 1.1 wide at a flicker of 1.22), the
+    // bracket set 0.28 back, and a brazier's flames at up to 3.4 times their size.
+    float reach = t->has_sconce ? maxf(1.4f, mesh_reach(MESH_SCONCE, 1.0f) + 0.28f)
+                                : maxf(1.7f, mesh_reach(MESH_FLAME, 3.4f) + 0.3f);
+    if (!gfx_sphere_visible(t->pos, maxf(reach, mesh_reach(MESH_FLAME, 1.22f)))) continue;
     float flick = 1.0f + 0.14f * fm_sinf(time_s * 17.0f + i * 1.7f) + 0.08f * fm_sinf(time_s * 31.0f + i);
     bool corpse_light = t->g > t->r;                      // the Prior's fires burn teal
     color_t tint = corpse_light ? RGBA32(60, 255, 210, 190) : NO_TINT;
@@ -1847,6 +1862,10 @@ static void draw_props(void)
   for (int i = 0; i < n; i++) {
     const LevelProp *p = levelmesh_prop(i);
     if (!levelmesh_visible(v2(p->pos.x, p->pos.z), 2.5f)) continue;
+    // Candles also carry a halo, 0.5 above them and up to 0.6 wide.
+    float reach = mesh_reach(p->mesh, p->scale);
+    if (p->mesh == MESH_CANDLES) reach = maxf(maxf(reach, mesh_reach(MESH_CANDLE_FLAMES, p->scale)), 1.1f);
+    if (!gfx_sphere_visible(p->pos, reach)) continue;
     Xf m = xf_mul(xf_translate(p->pos.x, p->pos.y, p->pos.z),
                   xf_mul(xf_rot_y(p->yaw), xf_scale(p->scale, p->scale, p->scale)));
     gfx_draw(PASS_LIT, p->mesh, &m, RGBA32(0, 0, 0, p->shade));
@@ -1920,8 +1939,9 @@ static void draw_exit(const World *w)
   decal(MESH_DISC_SOFT, c, 0, 2.3f, 2.3f, RGBA32(40, 220, 200, (int)(150 + 90 * charge)));
   decal(MESH_DISC, c, -time_s, 1.5f, 1.5f, RGBA32(60, 235, 215, (int)(100 + 120 * charge)));
   decal(MESH_RING, c, time_s * 1.5f, 1.5f, 1.5f, RGBA32(150, 255, 240, (int)(255 * pulse)));
-  decal(MESH_RING_S, c, -time_s * 2.5f, 1.5f * (1.0f - charge) + 0.1f, 1.5f * (1.0f - charge) + 0.1f,
-        RGBA32(255, 255, 255, (int)(230 * charge)));
+  if (charge > 0.0f)               // the closing ring is clear until the hero stands on the exit
+    decal(MESH_RING_S, c, -time_s * 2.5f, 1.5f * (1.0f - charge) + 0.1f, 1.5f * (1.0f - charge) + 0.1f,
+          RGBA32(255, 255, 255, (int)(230 * charge)));
   Xf beam = xf_mul(xf_translate(c.x, 0, c.z), xf_mul(xf_rot_y(time_s), xf_scale(1.2f, 5.0f + 3.0f * charge, 1.2f)));
   gfx_draw(PASS_ALPHA, MESH_BEAM, &beam, RGBA32(80, 255, 230, (int)(90 + 100 * charge)));
   gfx_light(v3(c.x, 1.0f, c.z), RGBA32(30, 120, 105, 255), 7.0f);
@@ -2211,6 +2231,7 @@ void scene_draw(const World *w, float time)
   if (p->state == PS_DEAD) { lr /= 3; lg /= 3; lb /= 3; }
   gfx_light(v3(p->pos.x, 1.6f, p->pos.z), RGBA32(lr, lg, lb, 255), 7.0f);
 
+  gfx_tri_kind(TRI_SCENERY);
   draw_torches();
   draw_props();
   draw_doors(w);
@@ -2219,7 +2240,14 @@ void scene_draw(const World *w, float time)
   draw_hazards(w);
   draw_wakes(w);
   draw_drops(w);
+  gfx_tri_kind(TRI_FOES);
+  foes_drawn = 0;
   for (int i = 0; i < MAX_ENEMIES; i++) draw_enemy(w, &w->enemies[i]);
+  gfx_tri_kind(TRI_MISSILES);
   draw_projectiles(w);
+  gfx_tri_kind(TRI_HERO);
   draw_player(w);
+  gfx_tri_kind(TRI_FX);          // whatever the effects queue after the scene
 }
+
+int scene_foes_drawn(void) { return foes_drawn; }

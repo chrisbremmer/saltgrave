@@ -19,6 +19,7 @@ in the ares emulator.
 | `./build.sh` | Build `saltgrave.z64` in the pinned Docker toolchain |
 | `./build.sh AUTOPLAY=1` | Build a ROM that plays itself and logs `PERF` lines |
 | `./build.sh BENCH=1` | Build the uncapped, fixed-seed measuring ROM for hardware (combine with `FLOOR_FAST`, `VI_DEDITHER`, `LEVEL_LIGHTS`, `HUD`; see `docs/MISTER.md`) |
+| `./build.sh AUTOPLAY=1 DEPTH=3` | Self-playing (or, with `BENCH=1`, measuring) ROM that starts at depth 3 on fixed seeds with the simulator's character. Waves stop growing at depth 3, so this is the heaviest fight; its log ends each run with `TRIS` and `TRISBY` (triangles by category) |
 | `make -f tests/Makefile` | Host tests for the game rules (must stay at 0 failed) |
 | `make -f tests/Makefile sim && build/host/sim 200 0 90` | Balance simulator: runs, depth, bot skill |
 | `scripts/shots.sh LABEL` | Build, run and decode a fixed tour of about 50 frames into `shots/LABEL/` (3 minutes) |
@@ -104,5 +105,8 @@ continuously, and never more than three agents at once without asking the user.
   evidence is in `docs/STATUS.md`.
 - `levelmesh.c` `tile_mats` must list every material `build_tile` emits for a
   tile type, or that material silently does not draw.
+- The fixed capture run is depth 0, where a wave is at most 7 bodies. From
+  depth 3 a wave is up to 11, and the triangle peak is about 1,900 higher.
+  Judge a triangle or frame-time change with `DEPTH=3`, not the fixed run alone.
 - `shots/` frames are the raw framebuffer. The console's video filter
   (resampling, anti-aliasing, de-dithering) is not applied to them.
